@@ -40,7 +40,7 @@ class ReportDocumentTest {
 		ReportDocument d = new ReportDocument(ReportDocument.sections(XML));
 		var doc = new Excerpts.Doc(d, "S1");
 		Map<String, String> presence = new java.util.HashMap<>();
-		for (var e : Excerpts.build(doc, doc, doc, null, true)) {
+		for (var e : Excerpts.build(doc, doc, null, true)) {
 			presence.putIfAbsent(e.get("section") + "/" + e.get("field"), (String) e.get("presence"));
 		}
 		assertEquals("PRESENT", presence.get("businessOverview/null"));
@@ -48,5 +48,15 @@ class ReportDocumentTest {
 		assertEquals("NONE", presence.get("sanctions/null"));
 		assertEquals("NOT_FOUND", presence.get("operatingTrends/null"));
 		assertEquals("NOT_APPLICABLE", presence.get("industryChanges/null"));
+	}
+
+	@Test
+	void 분기보고서의_제재는_기재하지_않음이라_NOT_APPLICABLE() {
+		String xml = "<TITLE>XI. 그 밖에</TITLE><TITLE>3. 제재 등과 관련된 사항</TITLE>"
+				+ "<P>제재 등과 관련된 사항은 기업공시서식 작성기준에 따라 분기보고서에 기재하지 않습니다.(반기ㆍ사업보고서에 기재 예정)</P>";
+		var doc = new Excerpts.Doc(new ReportDocument(ReportDocument.sections(xml)), "S1");
+		var sanctions = Excerpts.build(doc, doc, null, true).stream().filter(e -> e.get("section").equals("sanctions")).findFirst().get();
+		assertEquals("NOT_APPLICABLE", sanctions.get("presence"));
+		assertEquals(List.of("S1"), sanctions.get("sourceIds"));
 	}
 }
