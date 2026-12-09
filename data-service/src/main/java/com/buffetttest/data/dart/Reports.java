@@ -14,6 +14,11 @@ final class Reports {
 			return Integer.compare(year * 100 + month, o.year * 100 + o.month);
 		}
 
+		@Override
+		public String toString() {
+			return year + "." + (month < 10 ? "0" : "") + month;
+		}
+
 		String reprtCode() {
 			return switch (month) {
 				case 3 -> "11013";

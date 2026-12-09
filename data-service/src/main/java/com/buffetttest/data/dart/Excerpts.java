@@ -22,7 +22,7 @@ import com.buffetttest.data.dart.ReportDocument.Section;
 /**
  * 서술 요소(②④⑤⑥⑦⑧⑩⑪⑬⑭)와 ③⑨⑫의 원문 보충 값의 발췌. 규칙과 분량은 make_sample.py와 같다.
  * presence: 절을 찾지 못했거나 규칙에 맞는 문장이 없으면 NOT_FOUND(없다는 뜻은 아님), 절 본문이 "해당사항 없음"뿐이면 NONE,
- * 비교할 직전 보고서가 없으면 NOT_APPLICABLE.
+ * 비교할 직전 보고서가 없거나 이 종류의 보고서에 기재하지 않는 항목(1·3분기 ⑪)이면 NOT_APPLICABLE.
  */
 final class Excerpts {
 
@@ -33,7 +33,9 @@ final class Excerpts {
 
 	private static final Pattern NOTHING = Pattern.compile("^[\\s|\\-()]*(해당\\s*사항\\s*(이\\s*)?없|없습니다|해당\\s*없음)");
 
-	static List<Map<String, Object>> build(Doc now, Doc annual, Doc holding, Doc previous, boolean consolidated) {
+	private static final Pattern NOT_IN_THIS_REPORT = Pattern.compile("(분기|반기)보고서에 기재하지 않");
+
+	static List<Map<String, Object>> build(Doc now, Doc annual, Doc previous, boolean consolidated) {
 		List<Map<String, Object>> out = new ArrayList<>();
 		ReportDocument d = now.doc();
 
@@ -125,10 +127,9 @@ final class Excerpts {
 		List<Section> contingent = d.get("XI", "우발");
 		out.add(item("contingencies", "E10", null, now, contingent, cut(titles("XI", contingent), linesOf(text(contingent)), 1600, 600)));
 
-		// ⑪ 제재: 반기·사업보고서에만 있다
-		Doc sanctionDoc = holding == null ? now : holding;
-		List<Section> sanctions = sanctionDoc.doc().get("XI", "제재");
-		out.add(item("sanctions", "E11", null, sanctionDoc, sanctions, cut(titles("XI", sanctions), linesOf(text(sanctions)), 800, 300)));
+		// ⑪ 제재: 최신 정기보고서 기준 (결정 기록 2절). 1·3분기보고서는 "기재하지 않음"이라 NOT_APPLICABLE
+		List<Section> sanctions = d.get("XI", "제재");
+		out.add(item("sanctions", "E11", null, now, sanctions, cut(titles("XI", sanctions), linesOf(text(sanctions)), 800, 300)));
 
 		// ⑫ 대주주 등과의 거래
 		List<Section> related = d.get("X", null);
@@ -147,13 +148,16 @@ final class Excerpts {
 		String presence;
 		if (read.isEmpty()) {
 			presence = "NOT_FOUND";
+		} else if (read.stream().allMatch(s -> NOT_IN_THIS_REPORT.matcher(s.body()).find())) {
+			presence = "NOT_APPLICABLE";
 		} else if (read.stream().allMatch(s -> s.body().length() < 80 && NOTHING.matcher(s.body()).find())) {
 			presence = "NONE";
 		} else {
 			presence = e.lines().isEmpty() ? "NOT_FOUND" : "PRESENT";
 		}
 		return obj("section", section, "evidenceId", evidenceId, "field", field, "sourceIds", List.of(doc.sourceId()),
-				"presence", presence, "locations", e.locations(), "lines", presence.equals("PRESENT") ? e.lines() : List.of(),
+				"presence", presence, "locations", e.locations(),
+				"lines", presence.equals("PRESENT") || presence.equals("NOT_APPLICABLE") ? e.lines() : List.of(),
 				"truncated", e.truncated());
 	}
 }
