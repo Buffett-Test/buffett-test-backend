@@ -1,0 +1,23 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: gateway
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: data
+              uri: ${DATA_URL:http://localhost:8081}
+              predicates:
+                - Path=/api/data/**
+              filters:
+                - StripPrefix=2
+            - id: evaluation
+              uri: ${EVALUATION_URL:http://localhost:8082}
+              predicates:
+                - Path=/api/evaluation/**
+              filters:
+                - StripPrefix=2

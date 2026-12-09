@@ -1,0 +1,3 @@
+rootProject.name = 'buffett-test-backend'
+
+include 'data-service', 'evaluation-service', 'notification-service', 'gateway'

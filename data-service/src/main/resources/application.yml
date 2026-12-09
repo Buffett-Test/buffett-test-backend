@@ -1,0 +1,13 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: data-service
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:5432/${DB_NAME:buffett}?currentSchema=data
+    username: ${DB_USER:buffett}
+    password: ${DB_PASSWORD}
+  flyway:
+    schemas: data
+    default-schema: data

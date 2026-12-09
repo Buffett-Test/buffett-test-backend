@@ -1,0 +1,70 @@
+# 세 저장소를 같은 폴더에 나란히 받은 뒤 이 폴더에서: docker compose up --build
+#   buffett-test-backend/  buffett-test-processor/  buffett-test-frontend/
+
+x-service: &service
+  depends_on:
+    postgres:
+      condition: service_healthy
+  environment: &db
+    DB_HOST: postgres
+    DB_PASSWORD: ${POSTGRES_PASSWORD:?.env에 POSTGRES_PASSWORD를 넣으세요}
+
+services:
+  postgres:
+    image: postgres:19
+    environment:
+      POSTGRES_DB: buffett
+      POSTGRES_USER: buffett
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env에 POSTGRES_PASSWORD를 넣으세요}
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "buffett"]
+      interval: 3s
+      retries: 20
+
+  data-service:
+    <<: *service
+    build: {context: ., args: {MODULE: data-service}}
+    ports: ["8081:8081"]
+    environment:
+      <<: *db
+      DART_API_KEY: ${DART_API_KEY:-}
+
+  evaluation-service:
+    <<: *service
+    build: {context: ., args: {MODULE: evaluation-service}}
+    ports: ["8082:8082"]
+    environment:
+      <<: *db
+      PROCESSOR_URL: http://processor:8000
+
+  notification-service:
+    <<: *service
+    build: {context: ., args: {MODULE: notification-service}}
+    ports: ["8083:8083"]
+    environment:
+      <<: *db
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+
+  gateway:
+    build: {context: ., args: {MODULE: gateway}}
+    ports: ["8080:8080"]
+    environment:
+      DATA_URL: http://data-service:8081
+      EVALUATION_URL: http://evaluation-service:8082
+
+  processor:
+    build: ../buffett-test-processor
+    ports: ["8000:8000"]
+    environment:
+      GMS_KEY: ${GMS_KEY:-}
+
+  frontend:
+    build: ../buffett-test-frontend
+    ports: ["3000:80"]
+    depends_on: [gateway]
+
+volumes:
+  pgdata:

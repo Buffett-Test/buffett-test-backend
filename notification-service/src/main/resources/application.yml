@@ -1,0 +1,17 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: notification-service
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:5432/${DB_NAME:buffett}?currentSchema=notification
+    username: ${DB_USER:buffett}
+    password: ${DB_PASSWORD}
+  flyway:
+    schemas: notification
+    default-schema: notification
+
+telegram:
+  bot-token: ${TELEGRAM_BOT_TOKEN:}
+  chat-id: ${TELEGRAM_CHAT_ID:}
