@@ -93,4 +93,15 @@ class DartClient {
 		}
 		return body;
 	}
+
+	/** 응답의 list를 문자열 맵 목록으로 */
+	static java.util.List<Map<String, String>> rows(JsonNode node) {
+		java.util.List<Map<String, String>> out = new java.util.ArrayList<>();
+		for (JsonNode r : node.path("list")) {
+			Map<String, String> m = new java.util.LinkedHashMap<>();
+			r.properties().forEach(e -> m.put(e.getKey(), e.getValue().asString()));
+			out.add(m);
+		}
+		return out;
+	}
 }

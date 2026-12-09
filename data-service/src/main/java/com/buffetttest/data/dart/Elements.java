@@ -1,0 +1,354 @@
+package com.buffetttest.data.dart;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.regex.Pattern;
+
+import com.buffetttest.data.dart.Reports.Period;
+
+/**
+ * OpenDART 구조화 응답 → 스냅샷 절(①③⑨⑫⑮). make_sample.py의 규칙을 옮겼다. 금액은 원 단위 정수, 비율은 소수.
+ * 원문에서만 나오는 값(미상환 CB·BW 표, 내부회계 의견, 대주주 거래)은 null로 두고 A01-04에서 채운다.
+ */
+final class Elements {
+
+	private Elements() {}
+
+	// ── 공통 ──────────────────────────────────────────────
+
+	/** null 값을 허용하는 순서 있는 맵 */
+	static Map<String, Object> obj(Object... kv) {
+		Map<String, Object> m = new LinkedHashMap<>();
+		for (int i = 0; i < kv.length; i += 2) {
+			m.put((String) kv[i], kv[i + 1]);
+		}
+		return m;
+	}
+
+	static Long num(String s) {
+		if (s == null) {
+			return null;
+		}
+		String t = s.replace(",", "").strip();
+		return t.matches("-?\\d+") ? Long.valueOf(t) : null;
+	}
+
+	/** "8.51" → 0.0851. 숫자가 아니면 null */
+	static BigDecimal pct(String s) {
+		String t = s == null ? "" : s.replace(",", "").replace("%", "").strip();
+		return t.matches("-?\\d+(\\.\\d+)?") ? new BigDecimal(t).movePointLeft(2).stripTrailingZeros() : null;
+	}
+
+	static String one(String s) {
+		String t = s == null ? "" : s.replaceAll("\\s+", " ").strip();
+		return t.isEmpty() || t.equals("-") ? null : t;
+	}
+
+	static Map<String, Object> head(String evidenceId, List<String> sourceIds, String presence) {
+		return obj("evidenceId", evidenceId, "sourceIds", sourceIds, "presence", presence);
+	}
+
+	// ── ① 핵심 재무 ───────────────────────────────────────
+
+	record Account(List<String> sj, List<String> ids, List<String> names) {}
+
+	private static final List<String> IS = List.of("IS", "CIS"), BS = List.of("BS"), CF = List.of("CF");
+	static final Account REVENUE = new Account(IS, List.of("ifrs-full_Revenue"), List.of("매출액", "수익(매출액)", "영업수익", "매출"));
+	static final Account OP = new Account(IS, List.of("dart_OperatingIncomeLoss"), List.of("영업이익", "영업이익(손실)", "영업손실"));
+	static final Account NI = new Account(IS, List.of("ifrs-full_ProfitLoss"), List.of("당기순이익", "당기순이익(손실)", "분기순이익", "반기순이익"));
+	static final Account NI_OWN = new Account(IS, List.of("ifrs-full_ProfitLossAttributableToOwnersOfParent"), List.of());
+	static final Account ASSETS = new Account(BS, List.of("ifrs-full_Assets"), List.of("자산총계"));
+	static final Account DEBT = new Account(BS, List.of("ifrs-full_Liabilities"), List.of("부채총계"));
+	static final Account EQ = new Account(BS, List.of("ifrs-full_Equity"), List.of("자본총계"));
+	static final Account EQ_OWN = new Account(BS, List.of("ifrs-full_EquityAttributableToOwnersOfParent"), List.of());
+	static final Account CASH = new Account(BS, List.of("ifrs-full_CashAndCashEquivalents"), List.of("현금및현금성자산"));
+	static final Account CFO = new Account(CF, List.of("ifrs-full_CashFlowsFromUsedInOperatingActivities"),
+			List.of("영업활동현금흐름", "영업활동으로 인한 현금흐름", "영업활동으로부터의 순현금유입"));
+	static final Account CFI = new Account(CF, List.of("ifrs-full_CashFlowsFromUsedInInvestingActivities"),
+			List.of("투자활동현금흐름", "투자활동으로 인한 현금흐름"));
+	static final Account CFF = new Account(CF, List.of("ifrs-full_CashFlowsFromUsedInFinancingActivities"),
+			List.of("재무활동현금흐름", "재무활동으로 인한 현금흐름"));
+	static final Account CAPEX = new Account(CF, List.of("ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"),
+			List.of("유형자산의 취득", "유형자산의취득"));
+
+	/** 계정 ID(옛 접두어 ifrs_ 포함) 우선, 없으면 계정명. 값이 없으면 null */
+	static Long pick(List<Map<String, String>> rows, Account a, String field) {
+		List<String> ids = new ArrayList<>();
+		a.ids().forEach(i -> {
+			ids.add(i);
+			ids.add(i.replace("ifrs-full_", "ifrs_"));
+		});
+		for (var key : List.of(Map.entry("account_id", ids), Map.entry("account_nm", a.names()))) {
+			for (String want : key.getValue()) {
+				for (Map<String, String> r : rows) {
+					Long v = num(r.get(field));
+					if (a.sj().contains(r.get("sj_div")) && v != null
+							&& r.getOrDefault(key.getKey(), "").replace(" ", "").equals(want.replace(" ", ""))) {
+						return v;
+					}
+				}
+			}
+		}
+		return null;
+	}
+
+	// 차입금·사채 계정 합. ponytail: 이름 규칙. 상위 "차입금"과 하위 계정을 함께 표시하는 회사는 이중 합산될 수 있다
+	private static final Pattern BORROWING = Pattern.compile(
+			"(단기|장기|유동성장기)?차입(금|부채)|(유동성)?사채|유동성장기부채|전환사채|교환사채|신주인수권부사채");
+
+	static Long borrowings(List<Map<String, String>> rows, String field) {
+		Long sum = null;
+		for (Map<String, String> r : rows) {
+			Long v = num(r.get(field));
+			if ("BS".equals(r.get("sj_div")) && v != null && BORROWING.matcher(r.getOrDefault("account_nm", "").replace(" ", "")).matches()) {
+				sum = (sum == null ? 0 : sum) + v;
+			}
+		}
+		return sum;
+	}
+
+	/** 한 기간 행. is·bs·cf는 각 재무제표 묶음에서 읽을 필드 이름(없으면 그 묶음은 null) */
+	private static Map<String, Object> row(String period, String type, List<Map<String, String>> st, String is, String bs, String cf) {
+		Function<Account, Long> f = a -> {
+			String field = a.sj() == BS ? bs : a.sj() == CF ? cf : is;
+			return field == null ? null : pick(st, a, field);
+		};
+		Long capex = f.apply(CAPEX);
+		return obj("period", period, "periodType", type,
+				"revenue", f.apply(REVENUE), "operatingIncome", f.apply(OP),
+				"netIncome", f.apply(NI), "netIncomeControlling", f.apply(NI_OWN),
+				"totalAssets", f.apply(ASSETS), "totalLiabilities", f.apply(DEBT),
+				"totalEquity", f.apply(EQ), "equityControlling", f.apply(EQ_OWN),
+				"cfo", f.apply(CFO), "cfi", f.apply(CFI), "cff", f.apply(CFF),
+				"capex", capex == null ? null : Math.abs(capex),
+				"cash", f.apply(CASH), "borrowings", bs == null ? null : borrowings(st, bs));
+	}
+
+	/**
+	 * 기간별 행. 사업보고서가 최신이면 최근 3개 사업연도. 분기·반기가 최신이면 올해 누계, 최근 분기 단독, 전년 동기 누계, 최근 2개 사업연도.
+	 * 분기 보고서의 손익 thstrm_amount는 석 달, thstrm_add_amount는 누계. 현금흐름 thstrm_amount는 누계라 단독 값은 직전 분기 누계를 뺀다.
+	 */
+	static List<Map<String, Object>> coreRows(Period latest, List<Map<String, String>> q, List<Map<String, String>> annual,
+			List<Map<String, String>> prevQuarter) {
+		int y = latest.year();
+		List<Map<String, Object>> rows = new ArrayList<>();
+		if (latest.month() == 12) {
+			rows.add(row("FY" + y, "FY", annual, "thstrm_amount", "thstrm_amount", "thstrm_amount"));
+			rows.add(row("FY" + (y - 1), "FY", annual, "frmtrm_amount", "frmtrm_amount", "frmtrm_amount"));
+			rows.add(row("FY" + (y - 2), "FY", annual, "bfefrmtrm_amount", "bfefrmtrm_amount", "bfefrmtrm_amount"));
+			return rows;
+		}
+		String quarter = "Q" + latest.month() / 3;
+		// 1분기는 누계가 곧 단독. 일부 회사는 1분기 누계 필드를 비워 둔다
+		String cumIs = latest.month() == 3 ? "thstrm_amount" : "thstrm_add_amount";
+		rows.add(row(y + quarter, "CUMULATIVE", q, cumIs, "thstrm_amount", "thstrm_amount"));
+		if (latest.month() > 3) {
+			Map<String, Object> single = row(y + quarter, "QUARTER", q, "thstrm_amount", null, null);
+			for (var e : Map.of("cfo", CFO, "cfi", CFI, "cff", CFF, "capex", CAPEX).entrySet()) {
+				Long cum = pick(q, e.getValue(), "thstrm_amount"), before = pick(prevQuarter, e.getValue(), "thstrm_amount");
+				Long v = cum == null || before == null ? null : cum - before;
+				single.put(e.getKey(), v != null && e.getKey().equals("capex") ? Long.valueOf(Math.abs(v)) : v);
+			}
+			rows.add(single);
+		}
+		rows.add(row((y - 1) + quarter, "CUMULATIVE", q, latest.month() == 3 ? "frmtrm_amount" : "frmtrm_add_amount", null, "frmtrm_amount"));
+		rows.add(row("FY" + (y - 1), "FY", annual, "thstrm_amount", "thstrm_amount", "thstrm_amount"));
+		rows.add(row("FY" + (y - 2), "FY", annual, "frmtrm_amount", "frmtrm_amount", "frmtrm_amount"));
+		return rows;
+	}
+
+	// ── ③ 주주환원·자금조달 ────────────────────────────────
+
+	/** alotMatter: 보통주 주당 현금배당금(원), 현금배당금총액(백만원 → 원), 배당성향·수익률(% → 소수) */
+	static List<Map<String, Object>> dividends(Period latest, List<Map<String, String>> rows) {
+		String now = latest.month() == 12 ? "" + latest.year() : latest.year() + "Q" + latest.month() / 3;
+		String[][] cols = {{"thstrm", now}, {"frmtrm", "" + (latest.year() - 1)}, {"lwfr", "" + (latest.year() - 2)}};
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (String[] c : cols) {
+			Long perShare = null, total = null;
+			BigDecimal payout = null, yield = null;
+			for (Map<String, String> r : rows) {
+				String se = r.getOrDefault("se", "").replace(" ", ""), v = r.get(c[0]);
+				boolean common = !"우선주".equals(r.get("stock_knd"));
+				if (se.startsWith("주당현금배당금") && common && perShare == null) {
+					perShare = num(v);
+				} else if (se.startsWith("현금배당금총액")) {
+					Long m = num(v);
+					total = m == null ? null : m * (se.contains("백만원") ? 1_000_000 : 1);
+				} else if (se.contains("현금배당성향") && payout == null) {
+					payout = pct(v);
+				} else if (se.startsWith("현금배당수익률") && common && yield == null) {
+					yield = pct(v);
+				}
+			}
+			out.add(obj("period", c[1], "periodType", c[0].equals("thstrm") && latest.month() != 12 ? "CUMULATIVE" : "FY",
+					"perShare", perShare, "total", total, "payoutRatio", payout, "yield", yield));
+		}
+		return out;
+	}
+
+	/** irdsSttus: since(YYYYMMDD) 이후 증자·감자 */
+	static List<Map<String, Object>> capitalChanges(List<Map<String, String>> rows, String since) {
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (Map<String, String> r : rows) {
+			String day = r.getOrDefault("isu_dcrs_de", "").replaceAll("\\D", "");
+			if (day.length() == 8 && day.compareTo(since) >= 0) {
+				out.add(obj("date", day.substring(0, 4) + "-" + day.substring(4, 6) + "-" + day.substring(6),
+						"type", one(r.get("isu_dcrs_stle")), "stockKind", one(r.get("isu_dcrs_stock_knd")),
+						"shares", num(r.get("isu_dcrs_qy")), "faceValue", num(r.get("isu_dcrs_mstvdv_fval_amount")),
+						"pricePerShare", num(r.get("isu_dcrs_mstvdv_amount"))));
+			}
+		}
+		out.sort(Comparator.comparing((Map<String, Object> m) -> (String) m.get("date")).reversed());
+		return out;
+	}
+
+	/** cprndNrdmpBlce 합계 행의 회사채 미상환 잔액(원). 응답이 없으면 null, "-"면 0 */
+	static Long bondsOutstanding(List<Map<String, String>> rows) {
+		return rows.stream().filter(r -> "합계".equals(one(r.get("remndr_exprtn2")))).findFirst()
+				.map(r -> {
+					Long v = num(r.get("sm"));
+					return v == null ? 0L : v;
+				}).orElse(null);
+	}
+
+	// ── ⑨ 감사의견 ───────────────────────────────────────
+
+	private static final Pattern GOING_CONCERN = Pattern.compile("계속기업.*(불확실|의문)");
+
+	/** 사업보고서의 당기 감사의견. 계속기업 불확실성은 최신·사업보고서의 강조사항·특기사항 문구로 판정 */
+	static Map<String, Object> audit(List<Map<String, String>> annual, List<Map<String, String>> latest) {
+		Map<String, String> cur = annual.stream().filter(r -> r.getOrDefault("bsns_year", "").contains("당기")).findFirst()
+				.orElse(annual.isEmpty() ? null : annual.get(0));
+		if (cur == null) {
+			return null;
+		}
+		String emphasis = none(cur.get("emphs_matter"));
+		List<String> kam = new ArrayList<>();
+		String k = none(cur.get("core_adt_matter"));
+		if (k != null) {
+			for (String line : cur.get("core_adt_matter").split("\\n")) {
+				String t = one(line.replaceFirst("^\\s*\\d+[.)]\\s*", ""));
+				if (t != null) {
+					kam.add(t);
+				}
+			}
+		}
+		boolean concern = false;
+		for (Map<String, String> r : concat(annual, latest)) {
+			concern |= GOING_CONCERN.matcher(r.getOrDefault("emphs_matter", "") + " " + r.getOrDefault("adt_reprt_spcmnt_matter", "")).find();
+		}
+		String opinion = one(cur.get("adt_opinion"));
+		return obj("opinion", opinion == null ? null : opinion.replaceFirst("의견$", ""), "auditor", one(cur.get("adtor")),
+				"emphasis", emphasis, "keyAuditMatters", kam, "goingConcern", concern, "internalControlOpinion", null);
+	}
+
+	private static String none(String s) {
+		String t = one(s);
+		return t == null || t.matches("해당\\s*사항\\s*없음|없음|해당없음") ? null : t;
+	}
+
+	private static <T> List<T> concat(List<T> a, List<T> b) {
+		List<T> out = new ArrayList<>(a);
+		out.addAll(b);
+		return out;
+	}
+
+	// ── ⑫ 지배구조 신호 ───────────────────────────────────
+
+	/** hyslrSttus: 보통주 기준 최대주주 본인과 특수관계인 합계(계) */
+	static Map<String, Object> largestHolder(List<Map<String, String>> rows) {
+		Map<String, String> self = null, total = null;
+		for (Map<String, String> r : rows) {
+			if (!"보통주".equals(one(r.get("stock_knd")))) {
+				continue;
+			}
+			String nm = one(r.get("nm")), relate = r.getOrDefault("relate", "");
+			if ("계".equals(nm)) {
+				total = r;
+			} else if (self == null && relate.matches(".*(최대주주\\s*본인|^본인|本人|^최대주주$).*")) {
+				self = r;
+			}
+		}
+		if (self == null) {
+			return null;
+		}
+		return obj("name", one(self.get("nm")), "ratio", pct(self.get("trmend_posesn_stock_qota_rt")),
+				"ratioWithRelated", total == null ? null : pct(total.get("trmend_posesn_stock_qota_rt")));
+	}
+
+	/** hyslrChgSttus: since(YYYYMMDD) 이후 최대주주 변동 */
+	static List<Map<String, Object>> holderChanges(List<Map<String, String>> rows, String since) {
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (Map<String, String> r : rows) {
+			String day = r.getOrDefault("change_on", "").replaceAll("\\D", "");
+			if (day.length() == 8 && day.compareTo(since) >= 0) {
+				out.add(obj("date", day.substring(0, 4) + "-" + day.substring(4, 6) + "-" + day.substring(6),
+						"holder", one(r.get("mxmm_shrholdr_nm")), "ratio", pct(r.get("qota_rt")), "cause", one(r.get("change_cause"))));
+			}
+		}
+		return out;
+	}
+
+	// ── ⑮ 상장 보유지분 ───────────────────────────────────
+
+	/** 회사명 비교용: 괄호 표기·㈜·주식회사·공백 제거, 소문자 */
+	static String norm(String name) {
+		return name.replaceAll("\\(\\*\\d*\\)|\\(주\\d*\\)|\\*\\d*\\)?|\\([^()]*상장\\)|㈜|주식회사|\\s", "").toLowerCase();
+	}
+
+	/**
+	 * 수량 단위 검산: 보유 수량 ÷ 상장주식수가 공시 지분율과 맞으면 주, 1000배가 맞으면 천 주(HLB 등).
+	 * 둘 다 맞지 않으면(우선주 포함 지분율, 기준일 차이 등) null
+	 */
+	static Long shares(Long reported, BigDecimal ownership, Long listedShares) {
+		if (reported == null || ownership == null || listedShares == null || listedShares == 0 || ownership.signum() == 0) {
+			return null;
+		}
+		for (long unit : new long[] {1, 1000}) {
+			double ratio = (double) reported * unit / listedShares;
+			if (Math.abs(ratio / ownership.doubleValue() - 1) < 0.1 || Math.abs(ratio - ownership.doubleValue()) < 0.002) {
+				return reported * unit;
+			}
+		}
+		return null;
+	}
+
+	record Listed(String stockCode, Long listedShares) {}
+
+	/**
+	 * otrCprInvstmntSttus 중 상장사(listed: 정규화한 회사명 → 종목, KRX 상장주식수가 있어야 현재 상장으로 본다). 장부가 큰 순 10곳과 경영참여 목적은 모두.
+	 * 시가(marketValue)는 시세 수집(A02) 뒤 스냅샷에서 계산한다
+	 */
+	static List<Map<String, Object>> listedHoldings(List<Map<String, String>> rows, Function<String, Listed> listed) {
+		List<Map<String, String>> stakes = new ArrayList<>(rows.stream()
+				.filter(r -> {
+					Listed l = r.get("inv_prm") == null ? null : listed.apply(norm(r.get("inv_prm")));
+					return l != null && l.listedShares() != null; // 고유번호에 종목코드가 남은 비상장·상장폐지 회사 제외
+				}).toList());
+		stakes.sort(Comparator.comparing((Map<String, String> r) -> {
+			Long v = num(r.get("trmend_blce_acntbk_amount"));
+			return v == null ? 0 : v;
+		}).reversed());
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (int i = 0; i < stakes.size(); i++) {
+			Map<String, String> r = stakes.get(i);
+			if (i >= 10 && !r.getOrDefault("invstmnt_purps", "").contains("경영")) {
+				continue;
+			}
+			Listed l = listed.apply(norm(r.get("inv_prm")));
+			BigDecimal ownership = pct(r.get("trmend_blce_qota_rt"));
+			out.add(obj("name", one(r.get("inv_prm")), "stockCode", l.stockCode(),
+					"shares", shares(num(r.get("trmend_blce_qy")), ownership, l.listedShares()),
+					"sharesReported", num(r.get("trmend_blce_qy")), "ownership", ownership,
+					"purpose", one(r.get("invstmnt_purps")), "bookValue", num(r.get("trmend_blce_acntbk_amount")),
+					"marketValue", null));
+		}
+		return out;
+	}
+}

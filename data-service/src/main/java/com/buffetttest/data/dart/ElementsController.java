@@ -1,0 +1,211 @@
+package com.buffetttest.data.dart;
+
+import static com.buffetttest.data.dart.Elements.head;
+import static com.buffetttest.data.dart.Elements.obj;
+import static org.springframework.http.HttpStatus.CONFLICT;
+import static org.springframework.http.HttpStatus.NOT_FOUND;
+
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+import com.buffetttest.data.dart.Reports.Period;
+import com.buffetttest.data.dart.Reports.Report;
+import com.buffetttest.data.krx.Krx;
+
+import static com.buffetttest.data.dart.DartClient.rows;
+
+import tools.jackson.databind.JsonNode;
+
+// A01-03: 수집해 둔 OpenDART 원본으로 ①③⑨⑫⑮ 절을 만든다. 스냅샷 조립·해시(A03)가 이 결과를 쓴다.
+// 원본이 없으면 DartClient가 받아 저장한다. 정기보고서 목록은 /admin/dart/collect로 먼저 넣어야 한다.
+@RestController
+class ElementsController {
+
+	private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
+
+	private final JdbcClient jdbc;
+	private final DartClient dart;
+	private final Krx krx;
+
+	ElementsController(JdbcClient jdbc, DartClient dart, Krx krx) {
+		this.jdbc = jdbc;
+		this.dart = dart;
+		this.krx = krx;
+	}
+
+	@GetMapping("/v1/elements")
+	Map<String, Object> elements(@RequestParam String stockCode, @RequestParam String baseDate) {
+		String corp = jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?").param(stockCode)
+				.query(String.class).optional()
+				.orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "고유번호 없음: " + stockCode));
+		List<Map<String, String>> saved = jdbc.sql("SELECT rcept_no, report_nm, rcept_dt FROM dart_report WHERE corp_code = ?")
+				.param(corp)
+				.query((rs, i) -> Map.of("rcept_no", rs.getString(1), "report_nm", rs.getString(2), "rcept_dt", rs.getString(3)))
+				.list();
+		TreeMap<Period, Report> got = Reports.periods(saved, baseDate);
+		Reports.Picked p = Reports.pick(got);
+		String fs = p == null ? null : jdbc.sql("SELECT fs_div FROM dart_report WHERE rcept_no = ?")
+				.param(got.get(p.latest()).rceptNo()).query(String.class).optional().orElse(null);
+		if (fs == null) {
+			throw new ResponseStatusException(CONFLICT, "수집 전. POST /admin/dart/collect?stockCode=" + stockCode + "&baseDate=" + baseDate);
+		}
+		Period latest = p.latest();
+		boolean quarterly = latest.month() != 12;
+		Period prevQuarter = quarterly && latest.month() > 3 ? new Period(latest.year(), latest.month() - 3) : null;
+
+		// 출처: 실제로 읽은 정기보고서마다 하나
+		Map<Period, String> ids = new LinkedHashMap<>();
+		List<Map<String, Object>> sources = new ArrayList<>();
+		for (Period used : new Period[] {latest, quarterly ? p.annual() : null, p.holding(), prevQuarter}) {
+			if (used != null && got.containsKey(used) && !ids.containsKey(used)) {
+				String id = "S" + (ids.size() + 1);
+				ids.put(used, id);
+				sources.add(source(id, used, got.get(used)));
+			}
+		}
+		String sLatest = ids.get(latest), sAnnual = ids.get(p.annual());
+		String since = LocalDate.parse(baseDate, YMD).minusYears(3).format(YMD);
+
+		// ①
+		List<Map<String, Object>> rows = Elements.coreRows(latest, rows(statements(corp, latest, fs)),
+				rows(statements(corp, p.annual(), fs)), prevQuarter == null ? List.of() : rows(statements(corp, prevQuarter, fs)));
+		Map<String, Object> fieldSources = new LinkedHashMap<>();
+		List<String> coreIds = new ArrayList<>(List.of(sLatest));
+		for (int i = 0; i < rows.size(); i++) {
+			Map<String, Object> r = rows.get(i);
+			boolean fromAnnual = "FY".equals(r.get("periodType")) && quarterly;
+			boolean quarterCf = "QUARTER".equals(r.get("periodType")) && ids.containsKey(prevQuarter);
+			fieldSources.put("/sections/coreFinancials/rows/" + i,
+					fromAnnual ? List.of(sAnnual) : quarterCf ? List.of(sLatest, ids.get(prevQuarter)) : List.of(sLatest));
+		}
+		if (quarterly) {
+			coreIds.add(sAnnual);
+		}
+		if (prevQuarter != null && ids.containsKey(prevQuarter)) {
+			coreIds.add(ids.get(prevQuarter));
+		}
+		Map<String, Object> core = head("E01", coreIds, rows.isEmpty() ? "NOT_FOUND" : "PRESENT");
+		core.put("rows", rows);
+
+		// ③ 미상환 CB·BW는 원문 표(III-7) 파싱 뒤 채운다 (A01-04)
+		List<Map<String, String>> dividendRows = rows(periodic("alotMatter", corp, latest));
+		List<Map<String, String>> bondRows = rows(periodic("cprndNrdmpBlce", corp, latest));
+		Map<String, Object> returns = head("E03", List.of(sLatest), "PRESENT");
+		returns.put("dividends", Elements.dividends(latest, dividendRows));
+		returns.put("capitalChanges", Elements.capitalChanges(rows(periodic("irdsSttus", corp, latest)), since));
+		returns.put("convertibles", null);
+		returns.put("bondsOutstanding", Elements.bondsOutstanding(bondRows));
+		fieldSources.put("/sections/shareholderReturns", List.of(sLatest));
+
+		// ⑨
+		Map<String, Object> auditBody = Elements.audit(rows(periodic("accnutAdtorNmNdAdtOpinion", corp, p.annual())),
+				rows(periodic("accnutAdtorNmNdAdtOpinion", corp, latest)));
+		Map<String, Object> audit = head("E09", List.of(sAnnual == null ? sLatest : sAnnual), auditBody == null ? "NOT_FOUND" : "PRESENT");
+		if (auditBody != null) {
+			audit.putAll(auditBody);
+		}
+		fieldSources.put("/sections/audit", audit.get("sourceIds"));
+
+		// ⑫ 대주주 등과의 거래는 원문 X장 (A01-04)
+		Map<String, Object> holder = Elements.largestHolder(rows(periodic("hyslrSttus", corp, latest)));
+		Map<String, Object> governance = head("E12", List.of(sLatest), holder == null ? "NOT_FOUND" : "PRESENT");
+		governance.put("largestHolder", holder);
+		governance.put("changes", Elements.holderChanges(rows(periodic("hyslrChgSttus", corp, latest)), since));
+		governance.put("relatedTransactions", null);
+		fieldSources.put("/sections/governance", List.of(sLatest));
+
+		// ⑮ 금융업은 API가 값을 주지 않을 수 있다 → NOT_FOUND (원문 XII 보충은 A01-04)
+		Map<String, Object> holdings;
+		if (p.holding() == null) {
+			holdings = head("E15", List.of(sLatest), "NOT_FOUND");
+		} else {
+			List<Map<String, String>> stakeRows = rows(periodic("otrCprInvstmntSttus", corp, p.holding()));
+			String holdingEnd = p.holding().year() + (p.holding().month() == 6 ? "0630" : "1231");
+			ensurePrices(holdingEnd);
+			Map<String, Elements.Listed> listed = listedCompanies(holdingEnd);
+			List<Map<String, Object>> items = Elements.listedHoldings(stakeRows, listed::get);
+			boolean empty = stakeRows.stream().allMatch(r -> Elements.num(r.get("trmend_blce_acntbk_amount")) == null);
+			holdings = head("E15", List.of(ids.get(p.holding())), empty ? "NOT_FOUND" : items.isEmpty() ? "NONE" : "PRESENT");
+			holdings.put("items", items);
+			holdings.put("marketValueToMarketCap", null);
+			fieldSources.put("/sections/listedHoldings", List.of(ids.get(p.holding())));
+		}
+
+		return obj("companyId", stockCode, "baseDate", baseDate,
+				"basis", obj("consolidation", fs.equals("CFS") ? "CONSOLIDATED" : "SEPARATE", "currency", "KRW", "amountUnit", "WON"),
+				"sources", sources, "fieldSources", fieldSources,
+				"sections", obj("coreFinancials", core, "shareholderReturns", returns, "audit", audit,
+						"governance", governance, "listedHoldings", holdings));
+	}
+
+	private static Map<String, Object> source(String id, Period period, Report r) {
+		String type = switch (period.month()) {
+			case 3 -> "Q1";
+			case 6 -> "H1";
+			case 9 -> "Q3";
+			default -> "FY";
+		};
+		String end = period.year() + "-" + (period.month() == 3 ? "03-31" : period.month() == 6 ? "06-30" : period.month() == 9 ? "09-30" : "12-31");
+		LocalDate published = LocalDate.parse(r.rceptDt(), YMD);
+		// 접수일은 날짜 단위라 다음 날 00:00에는 가용했다고 본다
+		return obj("sourceId", id, "kind", "DART_REPORT", "versionId", r.rceptNo(), "reportType", type,
+				"rceptNo", r.rceptNo(), "periodEnd", end, "publishedAt", published.toString(),
+				"availability", obj("availableBy", published.plusDays(1) + "T00:00:00+09:00", "method", "SOURCE_RECORD",
+						"recordRef", "records/dart/" + r.rceptNo()),
+				"url", "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=" + r.rceptNo());
+	}
+
+	/** 기준일 이전 KRX 상장주식수가 없으면 가까운 거래일을 받아 둔다 (최대 열흘 전까지) */
+	private void ensurePrices(String date) {
+		Integer stored = jdbc.sql("SELECT count(*) FROM krx_daily WHERE bas_dd <= ? AND bas_dd > ?")
+				.params(date, LocalDate.parse(date, YMD).minusDays(10).format(YMD)).query(Integer.class).single();
+		if (stored > 0) {
+			return;
+		}
+		for (LocalDate d = LocalDate.parse(date, YMD); d.isAfter(LocalDate.parse(date, YMD).minusDays(10)); d = d.minusDays(1)) {
+			try {
+				for (String market : Krx.PATHS.keySet()) {
+					krx.day(market, d.format(YMD));
+				}
+				return;
+			} catch (ResponseStatusException holiday) {
+				// 휴장일
+			}
+		}
+	}
+
+	/** 정규화한 법인명 → 종목코드·상장주식수 */
+	private Map<String, Elements.Listed> listedCompanies(String date) {
+		Map<String, Elements.Listed> out = new HashMap<>();
+		jdbc.sql("""
+				SELECT c.stock_code, c.corp_name,
+				       (SELECT list_shrs FROM krx_daily k WHERE k.isu_cd = c.stock_code AND k.bas_dd <= ? ORDER BY bas_dd DESC LIMIT 1)
+				FROM dart_corp c""").param(date).query((rs, i) -> {
+			out.putIfAbsent(Elements.norm(rs.getString(2)),
+					new Elements.Listed(rs.getString(1), rs.getObject(3) == null ? null : rs.getLong(3)));
+			return null;
+		}).list();
+		return out;
+	}
+
+	private JsonNode statements(String corp, Period p, String fs) {
+		return dart.get("fnlttSinglAcntAll", Map.of("corp_code", corp, "bsns_year", "" + p.year(),
+				"reprt_code", p.reprtCode(), "fs_div", fs), true);
+	}
+
+	private JsonNode periodic(String api, String corp, Period p) {
+		return dart.get(api, Map.of("corp_code", corp, "bsns_year", "" + p.year(), "reprt_code", p.reprtCode()), true);
+	}
+}

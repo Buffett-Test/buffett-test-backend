@@ -8,8 +8,6 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,31 +15,24 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.client.RestClient;
-import org.springframework.web.server.ResponseStatusException;
 
-import static org.springframework.http.HttpStatus.BAD_REQUEST;
+import com.buffetttest.data.krx.Krx;
 
 // 코스피200·코스닥150 근사 구성종목. 6·12월 정기 변경 때 관리자가 갱신을 한 번 부른다 (결정 기록 2026-11-26).
 @RestController
 class ConstituentController {
 
-	// 시장, KRX 일별매매정보 경로, 지수 크기, 완충 폭(크기의 10%)
-	private record Market(String name, String path, int size, int buffer) {}
+	// 시장, 지수 크기, 완충 폭(크기의 10%)
+	private record Market(String name, int size, int buffer) {}
 
-	private static final List<Market> MARKETS = List.of(
-			new Market("KOSPI", "stk_bydd_trd", 200, 20),
-			new Market("KOSDAQ", "ksq_bydd_trd", 150, 15));
-
-	private static final ParameterizedTypeReference<Map<String, List<Map<String, String>>>> KRX =
-			new ParameterizedTypeReference<>() {};
+	private static final List<Market> MARKETS = List.of(new Market("KOSPI", 200, 20), new Market("KOSDAQ", 150, 15));
 
 	private final JdbcClient jdbc;
-	private final RestClient krx;
+	private final Krx krx;
 
-	ConstituentController(JdbcClient jdbc, @Value("${krx.url}") String url, @Value("${krx.key}") String key) {
+	ConstituentController(JdbcClient jdbc, Krx krx) {
 		this.jdbc = jdbc;
-		this.krx = RestClient.builder().baseUrl(url).defaultHeader("AUTH_KEY", key).build();
+		this.krx = krx;
 	}
 
 	/** 그날 편입돼 있던 종목 */
@@ -67,11 +58,7 @@ class ConstituentController {
 			@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate startDate) {
 		Map<String, Object> result = new java.util.LinkedHashMap<>();
 		for (Market m : MARKETS) {
-			List<Map<String, String>> rows = krx.get().uri("/{path}?basDd={d}", m.path(), baseDate)
-					.retrieve().body(KRX).get("OutBlock_1");
-			if (rows == null || rows.isEmpty()) {
-				throw new ResponseStatusException(BAD_REQUEST, "KRX 시세 없음 (휴장일이거나 아직 공개 전): " + m.name() + " " + baseDate);
-			}
+			List<Map<String, String>> rows = krx.day(m.name(), baseDate);
 			Map<String, Selection.Stock> stocks = rows.stream()
 					.filter(Selection::eligible)
 					.map(r -> new Selection.Stock(r.get("ISU_CD"), r.get("ISU_NM"), Long.parseLong(r.get("MKTCAP"))))
