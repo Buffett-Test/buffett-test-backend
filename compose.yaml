@@ -38,6 +38,7 @@ services:
     environment:
       <<: *db
       PROCESSOR_URL: http://processor:8000
+      DATA_URL: http://data-service:8081
 
   notification-service:
     <<: *service
