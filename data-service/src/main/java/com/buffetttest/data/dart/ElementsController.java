@@ -68,7 +68,7 @@ class ElementsController {
 		// 출처: 실제로 읽은 정기보고서마다 하나
 		Map<Period, String> ids = new LinkedHashMap<>();
 		List<Map<String, Object>> sources = new ArrayList<>();
-		for (Period used : new Period[] {latest, quarterly ? p.annual() : null, p.holding(), prevQuarter}) {
+		for (Period used : new Period[] {latest, quarterly ? p.annual() : null, p.holding(), prevQuarter, p.previous()}) {
 			if (used != null && got.containsKey(used) && !ids.containsKey(used)) {
 				String id = "S" + (ids.size() + 1);
 				ids.put(used, id);
@@ -76,11 +76,17 @@ class ElementsController {
 			}
 		}
 		String sLatest = ids.get(latest), sAnnual = ids.get(p.annual());
+		// 마감 후 정정본은 핵심 근거에서 빼고 다음 배치에 반영한다 (스냅샷 스키마 2절)
+		List<Map<String, Object>> issues = new ArrayList<>();
+		java.util.function.BiFunction<JsonNode, String, List<Map<String, String>>> use =
+				(node, label) -> Elements.beforeDeadline(rows(node), baseDate, label, issues);
 		String since = LocalDate.parse(baseDate, YMD).minusYears(3).format(YMD);
 
 		// ①
-		List<Map<String, Object>> rows = Elements.coreRows(latest, rows(statements(corp, latest, fs)),
-				rows(statements(corp, p.annual(), fs)), prevQuarter == null ? List.of() : rows(statements(corp, prevQuarter, fs)));
+		List<Map<String, String>> latestStatements = use.apply(statements(corp, latest, fs), "fnlttSinglAcntAll " + latest);
+		List<Map<String, Object>> rows = Elements.coreRows(latest, latestStatements,
+				use.apply(statements(corp, p.annual(), fs), "fnlttSinglAcntAll " + p.annual()),
+				prevQuarter == null ? List.of() : use.apply(statements(corp, prevQuarter, fs), "fnlttSinglAcntAll " + prevQuarter));
 		Map<String, Object> fieldSources = new LinkedHashMap<>();
 		List<String> coreIds = new ArrayList<>(List.of(sLatest));
 		for (int i = 0; i < rows.size(); i++) {
@@ -96,22 +102,22 @@ class ElementsController {
 		if (prevQuarter != null && ids.containsKey(prevQuarter)) {
 			coreIds.add(ids.get(prevQuarter));
 		}
-		Map<String, Object> core = head("E01", coreIds, rows.isEmpty() ? "NOT_FOUND" : "PRESENT");
+		Map<String, Object> core = head("E01", coreIds, latestStatements.isEmpty() ? "NOT_FOUND" : "PRESENT");
 		core.put("rows", rows);
 
 		// ③ 미상환 CB·BW는 원문 표(III-7) 파싱 뒤 채운다 (A01-04)
-		List<Map<String, String>> dividendRows = rows(periodic("alotMatter", corp, latest));
-		List<Map<String, String>> bondRows = rows(periodic("cprndNrdmpBlce", corp, latest));
+		List<Map<String, String>> dividendRows = use.apply(periodic("alotMatter", corp, latest), "alotMatter " + latest);
+		List<Map<String, String>> bondRows = use.apply(periodic("cprndNrdmpBlce", corp, latest), "cprndNrdmpBlce " + latest);
 		Map<String, Object> returns = head("E03", List.of(sLatest), "PRESENT");
 		returns.put("dividends", Elements.dividends(latest, dividendRows));
-		returns.put("capitalChanges", Elements.capitalChanges(rows(periodic("irdsSttus", corp, latest)), since));
+		returns.put("capitalChanges", Elements.capitalChanges(use.apply(periodic("irdsSttus", corp, latest), "irdsSttus " + latest), since));
 		returns.put("convertibles", null);
 		returns.put("bondsOutstanding", Elements.bondsOutstanding(bondRows));
 		fieldSources.put("/sections/shareholderReturns", List.of(sLatest));
 
 		// ⑨
-		Map<String, Object> auditBody = Elements.audit(rows(periodic("accnutAdtorNmNdAdtOpinion", corp, p.annual())),
-				rows(periodic("accnutAdtorNmNdAdtOpinion", corp, latest)));
+		Map<String, Object> auditBody = Elements.audit(use.apply(periodic("accnutAdtorNmNdAdtOpinion", corp, p.annual()), "accnutAdtorNmNdAdtOpinion " + p.annual()),
+				use.apply(periodic("accnutAdtorNmNdAdtOpinion", corp, latest), "accnutAdtorNmNdAdtOpinion " + latest));
 		Map<String, Object> audit = head("E09", List.of(sAnnual == null ? sLatest : sAnnual), auditBody == null ? "NOT_FOUND" : "PRESENT");
 		if (auditBody != null) {
 			audit.putAll(auditBody);
@@ -119,10 +125,10 @@ class ElementsController {
 		fieldSources.put("/sections/audit", audit.get("sourceIds"));
 
 		// ⑫ 대주주 등과의 거래는 원문 X장 (A01-04)
-		Map<String, Object> holder = Elements.largestHolder(rows(periodic("hyslrSttus", corp, latest)));
+		Map<String, Object> holder = Elements.largestHolder(use.apply(periodic("hyslrSttus", corp, latest), "hyslrSttus " + latest));
 		Map<String, Object> governance = head("E12", List.of(sLatest), holder == null ? "NOT_FOUND" : "PRESENT");
 		governance.put("largestHolder", holder);
-		governance.put("changes", Elements.holderChanges(rows(periodic("hyslrChgSttus", corp, latest)), since));
+		governance.put("changes", Elements.holderChanges(use.apply(periodic("hyslrChgSttus", corp, latest), "hyslrChgSttus " + latest), since));
 		governance.put("relatedTransactions", null);
 		fieldSources.put("/sections/governance", List.of(sLatest));
 
@@ -131,7 +137,7 @@ class ElementsController {
 		if (p.holding() == null) {
 			holdings = head("E15", List.of(sLatest), "NOT_FOUND");
 		} else {
-			List<Map<String, String>> stakeRows = rows(periodic("otrCprInvstmntSttus", corp, p.holding()));
+			List<Map<String, String>> stakeRows = use.apply(periodic("otrCprInvstmntSttus", corp, p.holding()), "otrCprInvstmntSttus " + p.holding());
 			String holdingEnd = p.holding().year() + (p.holding().month() == 6 ? "0630" : "1231");
 			ensurePrices(holdingEnd);
 			Map<String, Elements.Listed> listed = listedCompanies(holdingEnd);
@@ -143,11 +149,19 @@ class ElementsController {
 			fieldSources.put("/sections/listedHoldings", List.of(ids.get(p.holding())));
 		}
 
+		// ②④⑤⑥⑦⑧⑩⑪⑬⑭ 원문 발췌와 ③⑨⑫ 원문 보충. ReportSummarizer가 이걸로 요약·값을 만든다
+		Map<Period, ReportDocument> docs = new HashMap<>();
+		java.util.function.Function<Period, Excerpts.Doc> doc = period -> period == null ? null : new Excerpts.Doc(
+				docs.computeIfAbsent(period, k -> ReportDocument.fromZip(dart.document(got.get(k).rceptNo()), got.get(k).rceptNo())), ids.get(period));
+		List<Map<String, Object>> excerpts = Excerpts.build(doc.apply(latest), doc.apply(p.annual()),
+				doc.apply(p.previous()), fs.equals("CFS"));
+
 		return obj("companyId", stockCode, "baseDate", baseDate,
 				"basis", obj("consolidation", fs.equals("CFS") ? "CONSOLIDATED" : "SEPARATE", "currency", "KRW", "amountUnit", "WON"),
 				"sources", sources, "fieldSources", fieldSources,
 				"sections", obj("coreFinancials", core, "shareholderReturns", returns, "audit", audit,
-						"governance", governance, "listedHoldings", holdings));
+						"governance", governance, "listedHoldings", holdings),
+				"excerpts", excerpts, "issues", issues);
 	}
 
 	private static Map<String, Object> source(String id, Period period, Report r) {

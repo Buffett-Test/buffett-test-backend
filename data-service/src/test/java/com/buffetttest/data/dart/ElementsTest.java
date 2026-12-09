@@ -71,6 +71,11 @@ class ElementsTest {
 		assertEquals(180L, rows.get(2).get("revenue"));
 		assertNull(rows.get(2).get("totalAssets")); // 전년 BS 열은 전년 말이라 동기 값이 아니다
 		assertEquals(230L, rows.get(4).get("revenue"));
+
+		// 1분기: 누계가 곧 단독이라 단독 행이 없고, 전년 동기는 frmtrm_add_amount (frmtrm_amount는 비어 있다)
+		var q1 = Elements.coreRows(new Period(2026, 3), List.of(acc("IS", "ifrs-full_Revenue", "매출액", "70", "70", "", "60")), annual, List.of());
+		assertEquals(List.of("2026Q1", "2025Q1", "FY2025", "FY2024"), q1.stream().map(r -> r.get("period")).toList());
+		assertEquals(60L, q1.get(1).get("revenue"));
 	}
 
 	@Test
@@ -93,5 +98,16 @@ class ElementsTest {
 		assertEquals("삼성생명보험㈜", h.get("name"));
 		assertEquals(new BigDecimal("0.0851"), h.get("ratio"));
 		assertEquals(new BigDecimal("0.2012"), h.get("ratioWithRelated"));
+	}
+
+	@Test
+	void 기준일_뒤_정정본_응답은_빼고_issues에_남긴다() {
+		List<Map<String, Object>> issues = new java.util.ArrayList<>();
+		var ok = List.of(Map.of("rcept_no", "20261116001482"));
+		assertEquals(ok, Elements.beforeDeadline(ok, "20261208", "x", issues));
+		var late = List.of(Map.of("rcept_no", "20261116001482"), Map.of("rcept_no", "20261210000001"));
+		assertEquals(List.of(), Elements.beforeDeadline(late, "20261208", "fnlttSinglAcntAll 2026.09", issues));
+		assertEquals(1, issues.size());
+		assertEquals("20261210000001", issues.get(0).get("rceptNo"));
 	}
 }
