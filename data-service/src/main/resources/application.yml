@@ -15,3 +15,7 @@ spring:
 krx:
   url: ${KRX_URL:https://data-dbg.krx.co.kr/svc/apis/sto}
   key: ${KRX_API_KEY:}
+
+dart:
+  url: ${DART_URL:https://opendart.fss.or.kr/api}
+  key: ${DART_API_KEY:}

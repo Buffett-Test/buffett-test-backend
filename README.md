@@ -54,3 +54,14 @@ curl "localhost:8081/v1/constituents?date=2026-12-11"
 ```
 
 시가총액 상위 근사(코스피 200·코스닥 150, 기존 종목은 크기의 10% 완충 폭 안이면 유지). 편출 종목은 `end_date`만 채운다. `/admin` 경로는 관리자 OAuth(A07) 전까지 인증이 없다.
+
+## OpenDART 원본 수집 (A01-02)
+
+`.env`에 `DART_API_KEY`가 있어야 한다. 고유번호는 처음 한 번(그 뒤로는 신규 상장이 있을 때) 넣는다.
+
+```bash
+curl -X POST localhost:8081/admin/dart/corp-codes/refresh
+curl -X POST "localhost:8081/admin/dart/collect?stockCode=005930&baseDate=20261210"
+```
+
+기준일까지 제출된 정기보고서를 `dart_report`에 접수번호와 함께 남기고, 재무제표 전체(최신·사업보고서·직전 분기)와 ③⑨⑫⑮ 구조화 API 응답은 `dart_raw`, 원문 ZIP은 `dart_document`에 저장한다. 다시 부르면 공시 목록만 새로 받는다. 같은 기간에 정정본이 새로 보이면 그 기간 응답을 지우고 다시 받는다. 연결 재무가 없으면 별도(`fs_div`)를 쓴다. 12월 결산 기업만 지원한다.
