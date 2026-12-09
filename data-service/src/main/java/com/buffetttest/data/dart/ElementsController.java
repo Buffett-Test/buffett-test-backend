@@ -68,7 +68,7 @@ class ElementsController {
 		// 출처: 실제로 읽은 정기보고서마다 하나
 		Map<Period, String> ids = new LinkedHashMap<>();
 		List<Map<String, Object>> sources = new ArrayList<>();
-		for (Period used : new Period[] {latest, quarterly ? p.annual() : null, p.holding(), prevQuarter}) {
+		for (Period used : new Period[] {latest, quarterly ? p.annual() : null, p.holding(), prevQuarter, p.previous()}) {
 			if (used != null && got.containsKey(used) && !ids.containsKey(used)) {
 				String id = "S" + (ids.size() + 1);
 				ids.put(used, id);
@@ -143,11 +143,19 @@ class ElementsController {
 			fieldSources.put("/sections/listedHoldings", List.of(ids.get(p.holding())));
 		}
 
+		// ②④⑤⑥⑦⑧⑩⑪⑬⑭ 원문 발췌와 ③⑨⑫ 원문 보충. ReportSummarizer가 이걸로 요약·값을 만든다
+		Map<Period, ReportDocument> docs = new HashMap<>();
+		java.util.function.Function<Period, Excerpts.Doc> doc = period -> period == null ? null : new Excerpts.Doc(
+				docs.computeIfAbsent(period, k -> ReportDocument.fromZip(dart.document(got.get(k).rceptNo()), got.get(k).rceptNo())), ids.get(period));
+		List<Map<String, Object>> excerpts = Excerpts.build(doc.apply(latest), doc.apply(p.annual()), doc.apply(p.holding()),
+				doc.apply(p.previous()), fs.equals("CFS"));
+
 		return obj("companyId", stockCode, "baseDate", baseDate,
 				"basis", obj("consolidation", fs.equals("CFS") ? "CONSOLIDATED" : "SEPARATE", "currency", "KRW", "amountUnit", "WON"),
 				"sources", sources, "fieldSources", fieldSources,
 				"sections", obj("coreFinancials", core, "shareholderReturns", returns, "audit", audit,
-						"governance", governance, "listedHoldings", holdings));
+						"governance", governance, "listedHoldings", holdings),
+				"excerpts", excerpts);
 	}
 
 	private static Map<String, Object> source(String id, Period period, Report r) {
