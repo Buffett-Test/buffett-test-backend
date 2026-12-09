@@ -30,6 +30,7 @@ services:
     environment:
       <<: *db
       DART_API_KEY: ${DART_API_KEY:-}
+      KRX_API_KEY: ${KRX_API_KEY:-}
 
   evaluation-service:
     <<: *service

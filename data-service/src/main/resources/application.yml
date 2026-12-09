@@ -11,3 +11,7 @@ spring:
   flyway:
     schemas: data
     default-schema: data
+
+krx:
+  url: ${KRX_URL:https://data-dbg.krx.co.kr/svc/apis/sto}
+  key: ${KRX_API_KEY:}
