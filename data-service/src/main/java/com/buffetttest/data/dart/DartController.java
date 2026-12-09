@@ -29,6 +29,8 @@ import tools.jackson.databind.JsonNode;
 import com.buffetttest.data.dart.Reports.Period;
 import com.buffetttest.data.dart.Reports.Report;
 
+import static com.buffetttest.data.dart.DartClient.rows;
+
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 import static org.springframework.http.HttpStatus.UNPROCESSABLE_CONTENT;
 
@@ -181,15 +183,5 @@ class DartController {
 
 	private void periodic(String api, String corp, Period p) {
 		dart.get(api, Map.of("corp_code", corp, "bsns_year", "" + p.year(), "reprt_code", p.reprtCode()), true);
-	}
-
-	private static List<Map<String, String>> rows(JsonNode node) {
-		List<Map<String, String>> out = new ArrayList<>();
-		for (JsonNode r : node.path("list")) {
-			Map<String, String> m = new LinkedHashMap<>();
-			r.properties().forEach(e -> m.put(e.getKey(), e.getValue().asString()));
-			out.add(m);
-		}
-		return out;
 	}
 }
