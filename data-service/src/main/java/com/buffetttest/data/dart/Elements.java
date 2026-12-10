@@ -277,11 +277,18 @@ final class Elements {
 
 	// ── ⑫ 지배구조 신호 ───────────────────────────────────
 
-	/** hyslrSttus: 보통주 기준 최대주주 본인과 특수관계인 합계(계) */
+	/** status 000이어도 key 값이 모두 "-"인 표(분기보고서에서 기재를 생략한 경우). 결정 기록 16절: 이때는 직전 보고서 값을 쓴다 */
+	static boolean blank(List<Map<String, String>> rows, String key) {
+		return rows.stream().allMatch(r -> one(r.get(key)) == null);
+	}
+
+	/** hyslrSttus: 보통주(의결권 있는 주식) 기준 최대주주 본인과 특수관계인 합계(계) */
 	static Map<String, Object> largestHolder(List<Map<String, String>> rows) {
 		Map<String, String> self = null, total = null;
 		for (Map<String, String> r : rows) {
-			if (!"보통주".equals(one(r.get("stock_knd")))) {
+			String kind = one(r.get("stock_knd"));
+			// "보통주", "의결권 있는 주식"(SK하이닉스), "의결권 있는 보통주". "의결권 없는 …"·우선주는 제외
+			if (kind == null || !(kind.equals("보통주") || kind.startsWith("의결권 있는"))) {
 				continue;
 			}
 			String nm = one(r.get("nm")), relate = r.getOrDefault("relate", "");

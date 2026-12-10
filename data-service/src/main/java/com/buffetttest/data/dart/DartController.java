@@ -134,6 +134,10 @@ class DartController {
 		for (String api : List.of("alotMatter", "irdsSttus", "cprndNrdmpBlce", "hyslrSttus", "hyslrChgSttus")) {
 			periodic(api, corp, p.latest());
 		}
+		if (p.previous() != null) { // 최근 보고서 최대주주 표가 비었을 때 쓸 직전 보고서 (결정 기록 16절)
+			periodic("hyslrSttus", corp, p.previous());
+			periodic("hyslrChgSttus", corp, p.previous());
+		}
 		for (Period a : new LinkedHashSet<>(List.of(p.latest(), p.annual()))) {
 			periodic("accnutAdtorNmNdAdtOpinion", corp, a);
 		}

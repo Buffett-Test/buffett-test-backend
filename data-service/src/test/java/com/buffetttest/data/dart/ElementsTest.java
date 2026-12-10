@@ -1,6 +1,7 @@
 package com.buffetttest.data.dart;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -98,6 +99,33 @@ class ElementsTest {
 		assertEquals("삼성생명보험㈜", h.get("name"));
 		assertEquals(new BigDecimal("0.0851"), h.get("ratio"));
 		assertEquals(new BigDecimal("0.2012"), h.get("ratioWithRelated"));
+	}
+
+	@Test
+	void 최대주주_주식종류는_의결권_있는_주식도_보통주로_본다() {
+		// SK하이닉스 2026 반기: stock_knd가 "의결권 있는 주식", relate가 "최대주주"
+		var h = Elements.largestHolder(List.of(
+				Map.of("nm", "SK스퀘어(주)", "relate", "최대주주", "stock_knd", "의결권 있는 주식", "trmend_posesn_stock_qota_rt", "20.50"),
+				Map.of("nm", "계", "relate", "-", "stock_knd", "의결권 있는 주식", "trmend_posesn_stock_qota_rt", "20.50"),
+				Map.of("nm", "계", "relate", "-", "stock_knd", "기타", "trmend_posesn_stock_qota_rt", "-")));
+		assertEquals("SK스퀘어(주)", h.get("name"));
+		assertEquals(new BigDecimal("0.205"), h.get("ratioWithRelated"));
+		// 의결권 없는 보통주는 제외
+		assertNull(Elements.largestHolder(List.of(
+				Map.of("nm", "A", "relate", "최대주주", "stock_knd", "의결권 없는 보통주", "trmend_posesn_stock_qota_rt", "1.00"))));
+	}
+
+	@Test
+	void 값이_모두_대시인_표는_빈_표() {
+		// SK하이닉스 2026 3분기 hyslrSttus: status 000인데 값이 모두 "-"
+		assertTrue(Elements.blank(List.of(
+				Map.of("nm", "-", "stock_knd", "-", "trmend_posesn_stock_qota_rt", "-"),
+				Map.of("nm", "계", "stock_knd", "-", "trmend_posesn_stock_qota_rt", "-")), "trmend_posesn_stock_qota_rt"));
+		assertTrue(Elements.blank(List.of(), "trmend_posesn_stock_qota_rt"));
+		// 값이 하나라도 있으면 빈 표가 아니다 (파싱 실패를 직전 보고서로 덮지 않기 위해)
+		assertFalse(Elements.blank(List.of(
+				Map.of("nm", "-", "trmend_posesn_stock_qota_rt", "-"),
+				Map.of("nm", "SK스퀘어(주)", "trmend_posesn_stock_qota_rt", "20.50")), "trmend_posesn_stock_qota_rt"));
 	}
 
 	@Test
