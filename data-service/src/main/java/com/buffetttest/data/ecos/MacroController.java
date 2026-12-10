@@ -110,6 +110,7 @@ class MacroController {
 			return saved;
 		}
 		String body = http.get().uri(java.net.URI.create(url + "/StatisticSearch/" + key + "/json/kr/1/1000/" + request)).retrieve().body(String.class);
+		Thread.sleep(150); // 연속 호출 간격
 		JsonNode node = json.readTree(body);
 		if (node.path("StatisticSearch").isMissingNode()) {
 			// 요청 경로의 / 를 템플릿 변수로 넣으면 인코딩되어 ECOS가 HTML 오류를 준다. 키 오류 등. "해당하는 데이터가 없습니다"(INFO-200)는 빈 구간으로 본다
@@ -118,7 +119,6 @@ class MacroController {
 			}
 			return new Raw(request, node, OffsetDateTime.now(KST));
 		}
-		Thread.sleep(100);
 		return jdbc.sql("INSERT INTO ecos_raw (request, body) VALUES (?, ?::jsonb) RETURNING fetched_at").params(request, body)
 				.query((rs, i) -> new Raw(request, node, rs.getObject(1, OffsetDateTime.class))).single();
 	}

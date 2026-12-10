@@ -39,6 +39,7 @@ public class Krx {
 	public List<Map<String, String>> day(String market, String basDd) {
 		List<Map<String, String>> rows = http.get().uri("/{path}?basDd={d}", PATHS.get(market), basDd)
 				.retrieve().body(BODY).get("OutBlock_1");
+		pause(); // 데이터 소스 정리 3절 12: 연속 호출 간격. 모든 호출 경로(백필·구성종목·보유지분 시세)에 적용
 		boolean old = basDd.compareTo(LocalDate.now().minusDays(7).format(YMD)) < 0;
 		if (rows == null || rows.isEmpty()) {
 			// 최근 날짜의 빈 응답은 아직 공개 전일 수 있어 기록하지 않는다
@@ -65,7 +66,7 @@ public class Krx {
 	}
 
 	/**
-	 * from~to 평일 중 받지 않은 날을 두 시장 모두 받는다. 호출 사이 0.15초 (100건 이상 연속 호출 규칙).
+	 * from~to 평일 중 받지 않은 날을 두 시장 모두 받는다. 호출 간격은 day()가 둔다.
 	 * 반환: 새로 부른 횟수
 	 */
 	public int backfill(LocalDate from, LocalDate to) throws InterruptedException {
@@ -85,7 +86,6 @@ public class Krx {
 					// 휴장일
 				}
 				calls++;
-				Thread.sleep(150);
 			}
 		}
 		return calls;
@@ -111,6 +111,14 @@ public class Krx {
 				.params(stockCode, from.format(YMD), priceDate)
 				.query((rs, i) -> new PriceHistory.Day(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5)))
 				.list();
+	}
+
+	private static void pause() {
+		try {
+			Thread.sleep(150);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	private static Long num(String s) {
