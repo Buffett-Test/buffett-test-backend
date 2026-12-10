@@ -31,7 +31,7 @@ import tools.jackson.databind.json.JsonMapper;
  * 받은 시각이 asOf 뒤면 STRICT에서 가용성을 확인할 수 없으므로 평가 서비스가 핵심 근거에서 뺀다.
  */
 @RestController
-class MacroController {
+public class MacroController {
 
 	private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 	static final DateTimeFormatter SECONDS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX");
@@ -54,7 +54,7 @@ class MacroController {
 
 	/** asOf 예: 2026-12-19T09:00:00+09:00 */
 	@GetMapping("/v1/macro")
-	Map<String, Object> macro(@RequestParam OffsetDateTime asOf) throws InterruptedException {
+	public Map<String, Object> macro(@RequestParam OffsetDateTime asOf) throws InterruptedException {
 		LocalDate day = asOf.atZoneSameInstant(KST).toLocalDate();
 		Map<String, List<Map<String, String>>> got = new LinkedHashMap<>();
 		List<Map<String, Object>> sources = new ArrayList<>();
