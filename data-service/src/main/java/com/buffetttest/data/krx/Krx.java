@@ -1,8 +1,11 @@
 package com.buffetttest.data.krx;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
+import static org.springframework.http.HttpStatus.CONFLICT;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
@@ -22,6 +25,7 @@ public class Krx {
 	public static final Map<String, String> PATHS = Map.of("KOSPI", "stk_bydd_trd", "KOSDAQ", "ksq_bydd_trd");
 
 	private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
+	private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 	private static final ParameterizedTypeReference<Map<String, List<Map<String, String>>>> BODY =
 			new ParameterizedTypeReference<>() {};
 
@@ -39,10 +43,10 @@ public class Krx {
 	public List<Map<String, String>> day(String market, String basDd) {
 		List<Map<String, String>> rows = http.get().uri("/{path}?basDd={d}", PATHS.get(market), basDd)
 				.retrieve().body(BODY).get("OutBlock_1");
-		boolean old = basDd.compareTo(LocalDate.now().minusDays(7).format(YMD)) < 0;
+		pause(); // 데이터 소스 정리 3절 12: 연속 호출 간격. 모든 호출 경로(백필·구성종목·보유지분 시세)에 적용
 		if (rows == null || rows.isEmpty()) {
-			// 최근 날짜의 빈 응답은 아직 공개 전일 수 있어 기록하지 않는다
-			if (old) {
+			// 공개 시각 전의 빈 응답은 아직 안 올라온 것이라 기록하지 않는다. 지난 뒤의 빈 응답은 휴장일
+			if (published(basDd, LocalDateTime.now(KST))) {
 				jdbc.sql("INSERT INTO krx_fetch (bas_dd, market, rows) VALUES (?, ?, 0) ON CONFLICT DO NOTHING").params(basDd, market).update();
 			}
 			throw new ResponseStatusException(BAD_REQUEST, "KRX 시세 없음 (휴장일이거나 아직 공개 전): " + market + " " + basDd);
@@ -64,8 +68,60 @@ public class Krx {
 		return rows;
 	}
 
+	/** 그날 시세가 공개됐을 시각(다음 평일 08:00 KST, KRX FAQ)이 지났는지. ponytail: 다음 평일이 휴장이어도 그 08:00으로 본다 */
+	static boolean published(String basDd, LocalDateTime nowKst) {
+		LocalDate next = LocalDate.parse(basDd, YMD).plusDays(1);
+		while (next.getDayOfWeek().getValue() > 5) {
+			next = next.plusDays(1);
+		}
+		return !nowKst.isBefore(next.atTime(8, 0));
+	}
+
 	/**
-	 * from~to 평일 중 받지 않은 날을 두 시장 모두 받는다. 호출 사이 0.15초 (100건 이상 연속 호출 규칙).
+	 * requested 이하 가장 가까운 거래일. 휴장일(행 0)은 건너뛰고(결정 기록 16절: 목요일 휴장이면 직전 거래일 종가),
+	 * 아직 모르는 날(rowsOn이 null)을 만나면 null. 최대 열흘 전까지 본다
+	 */
+	static String lastTradingDay(String requested, java.util.function.Function<String, Integer> rowsOn) {
+		LocalDate d = LocalDate.parse(requested, YMD);
+		for (int i = 0; i < 10; i++, d = d.minusDays(1)) {
+			if (d.getDayOfWeek().getValue() > 5) {
+				continue;
+			}
+			Integer rows = rowsOn.apply(d.format(YMD));
+			if (rows == null) {
+				return null;
+			}
+			if (rows > 0) {
+				return d.format(YMD);
+			}
+		}
+		return null;
+	}
+
+	/** 배치 공통 종가 거래일. 필요한 날은 받아 둔다. 공개 전이면 409 */
+	public String tradingDay(String requested) {
+		String day = lastTradingDay(requested, d -> {
+			for (String market : PATHS.keySet()) {
+				if (jdbc.sql("SELECT count(*) FROM krx_fetch WHERE bas_dd = ? AND market = ?").params(d, market).query(Integer.class).single() == 0) {
+					try {
+						day(market, d);
+					} catch (ResponseStatusException emptyDay) {
+						// 휴장일이면 day()가 0행으로 기록했다
+					}
+				}
+			}
+			// 두 시장 모두 기록돼야 판단한다
+			return jdbc.sql("SELECT CASE WHEN count(*) = 2 THEN max(rows) END FROM krx_fetch WHERE bas_dd = ?").param(d)
+					.query((rs, i) -> (Integer) rs.getObject(1)).list().getFirst();
+		});
+		if (day == null) {
+			throw new ResponseStatusException(CONFLICT, "KRX 시세가 아직 공개 전이거나 열흘 안에 거래일 없음: " + requested);
+		}
+		return day;
+	}
+
+	/**
+	 * from~to 평일 중 받지 않은 날을 두 시장 모두 받는다. 호출 간격은 day()가 둔다.
 	 * 반환: 새로 부른 횟수
 	 */
 	public int backfill(LocalDate from, LocalDate to) throws InterruptedException {
@@ -85,7 +141,6 @@ public class Krx {
 					// 휴장일
 				}
 				calls++;
-				Thread.sleep(150);
 			}
 		}
 		return calls;
@@ -111,6 +166,14 @@ public class Krx {
 				.params(stockCode, from.format(YMD), priceDate)
 				.query((rs, i) -> new PriceHistory.Day(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5)))
 				.list();
+	}
+
+	private static void pause() {
+		try {
+			Thread.sleep(150);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
 	}
 
 	private static Long num(String s) {

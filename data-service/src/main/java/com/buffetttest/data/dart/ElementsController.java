@@ -125,12 +125,25 @@ class ElementsController {
 		fieldSources.put("/sections/audit", audit.get("sourceIds"));
 
 		// ⑫ 대주주 등과의 거래는 원문 X장 (A01-04)
-		Map<String, Object> holder = Elements.largestHolder(use.apply(periodic("hyslrSttus", corp, latest), "hyslrSttus " + latest));
-		Map<String, Object> governance = head("E12", List.of(sLatest), holder == null ? "NOT_FOUND" : "PRESENT");
+		// 최근 보고서 표가 비어 있으면(값이 모두 "-") 직전 보고서 값 (결정 기록 16절)
+		Period holderAt = latest, changeAt = latest;
+		List<Map<String, String>> holderRows = use.apply(periodic("hyslrSttus", corp, latest), "hyslrSttus " + latest);
+		if (Elements.blank(holderRows, "trmend_posesn_stock_qota_rt") && ids.containsKey(p.previous())) {
+			holderAt = p.previous();
+			holderRows = use.apply(periodic("hyslrSttus", corp, holderAt), "hyslrSttus " + holderAt);
+		}
+		List<Map<String, String>> changeRows = use.apply(periodic("hyslrChgSttus", corp, latest), "hyslrChgSttus " + latest);
+		if (Elements.blank(changeRows, "qota_rt") && ids.containsKey(p.previous())) {
+			changeAt = p.previous();
+			changeRows = use.apply(periodic("hyslrChgSttus", corp, changeAt), "hyslrChgSttus " + changeAt);
+		}
+		Map<String, Object> holder = Elements.largestHolder(holderRows);
+		List<String> governanceIds = new ArrayList<>(new java.util.LinkedHashSet<>(List.of(ids.get(holderAt), ids.get(changeAt))));
+		Map<String, Object> governance = head("E12", governanceIds, holder == null ? "NOT_FOUND" : "PRESENT");
 		governance.put("largestHolder", holder);
-		governance.put("changes", Elements.holderChanges(use.apply(periodic("hyslrChgSttus", corp, latest), "hyslrChgSttus " + latest), since));
+		governance.put("changes", Elements.holderChanges(changeRows, since));
 		governance.put("relatedTransactions", null);
-		fieldSources.put("/sections/governance", List.of(sLatest));
+		fieldSources.put("/sections/governance", governanceIds);
 
 		// ⑮ 금융업은 API가 값을 주지 않을 수 있다 → NOT_FOUND (원문 XII 보충은 A01-04)
 		Map<String, Object> holdings;
