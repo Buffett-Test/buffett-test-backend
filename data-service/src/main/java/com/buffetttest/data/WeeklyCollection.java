@@ -54,6 +54,7 @@ class WeeklyCollection {
 	/** 수동 실행. 지금 시각 기준 가장 최근 토요일 09:00 배치를 다시 채운다(이미 받은 것은 건너뜀) */
 	@PostMapping("/admin/weekly/run")
 	synchronized Map<String, Object> run() throws InterruptedException {
+		long start = System.nanoTime();
 		Week w = Week.of(ZonedDateTime.now(Week.KST));
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("asOf", w.asOf().toString());
@@ -70,15 +71,18 @@ class WeeklyCollection {
 		List<String> codes = jdbc.sql("SELECT DISTINCT stock_code FROM constituent WHERE end_date IS NULL ORDER BY 1")
 				.query(String.class).list();
 		List<Map<String, String>> failed = new ArrayList<>();
+		int dartCalls = 0;
 		for (String code : codes) {
 			try {
-				dart.collect(code, w.baseDate());
+				dartCalls += (int) dart.collect(code, w.baseDate()).get("dartCalls");
 			} catch (RuntimeException e) {
 				failed.add(Map.of("stockCode", code, "reason", String.valueOf(e.getMessage())));
 			}
 		}
 		out.put("companies", codes.size());
+		out.put("dartCalls", dartCalls);
 		out.put("failed", failed);
+		out.put("seconds", (System.nanoTime() - start) / 1_000_000_000);
 		return out;
 	}
 }
