@@ -60,7 +60,8 @@ class ValuationController {
 	 * 정기보고서를 아직 수집하지 않았거나 시세가 없는 종목은 failed에 사유와 함께 남긴다
 	 */
 	@GetMapping("/v1/screening-metrics")
-	Map<String, Object> screening(@RequestParam String priceDate, @RequestParam OffsetDateTime asOf) {
+	Map<String, Object> screening(@RequestParam("priceDate") String requested, @RequestParam OffsetDateTime asOf) {
+		String priceDate = krx.tradingDay(requested);
 		List<Map<String, Object>> companies = new ArrayList<>(), failed = new ArrayList<>();
 		List<Map<String, String>> members = jdbc.sql("SELECT stock_code, name, market FROM constituent WHERE end_date IS NULL ORDER BY market, stock_code")
 				.query((rs, i) -> Map.of("stockCode", rs.getString(1), "name", rs.getString(2), "market", rs.getString(3))).list();
@@ -84,7 +85,9 @@ class ValuationController {
 
 	/** priceDate: 배치 공통 종가 거래일(YYYYMMDD). asOf: 자료 마감(예 2026-12-19T09:00:00+09:00) */
 	@GetMapping("/v1/valuation")
-	Map<String, Object> valuation(@RequestParam String stockCode, @RequestParam String priceDate, @RequestParam OffsetDateTime asOf) {
+	Map<String, Object> valuation(@RequestParam String stockCode, @RequestParam("priceDate") String requested, @RequestParam OffsetDateTime asOf) {
+		// 목요일이 휴장이면 직전 거래일 종가 (결정 기록 16절)
+		String priceDate = krx.tradingDay(requested);
 		// 공시는 접수일 다음 날 00:00에 가용했다고 보므로 마감 전날까지 접수된 보고서를 쓴다
 		String baseDate = asOf.atZoneSameInstant(KST).toLocalDate().minusDays(1).format(YMD);
 		String corp = jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?").param(stockCode).query(String.class).optional()
@@ -210,13 +213,8 @@ class ValuationController {
 				"sections", obj("valuation", valuation, "priceHistory", priceHistory), "issues", issues);
 	}
 
-	/** priceDate 종가·거래량·상장주식수와 시가총액(같은 회사 보통주·우선주 합). 그날 시세가 없으면 받는다 */
+	/** priceDate(거래일, tradingDay로 받아 둔 날) 종가·거래량·상장주식수와 시가총액(같은 회사 보통주·우선주 합) */
 	private Map<String, Object> market(String stockCode, String priceDate) {
-		for (String m : Krx.PATHS.keySet()) {
-			if (jdbc.sql("SELECT count(*) FROM krx_fetch WHERE bas_dd = ? AND market = ?").params(priceDate, m).query(Integer.class).single() == 0) {
-				krx.day(m, priceDate);
-			}
-		}
 		Map<String, Object> row = jdbc.sql("SELECT close, volume, list_shrs FROM krx_daily WHERE bas_dd = ? AND isu_cd = ?")
 				.params(priceDate, stockCode).query((rs, i) -> obj("close", rs.getLong(1), "tradingVolume", rs.getLong(2), "listedShares", rs.getLong(3)))
 				.optional().orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "KRX 시세 없음: " + stockCode + " " + priceDate));
