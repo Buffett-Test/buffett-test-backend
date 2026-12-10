@@ -15,13 +15,14 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.buffetttest.data.constituent.ConstituentController;
 import com.buffetttest.data.dart.DartController;
 import com.buffetttest.data.ecos.MacroController;
 import com.buffetttest.data.krx.Krx;
 
 /**
  * 토요일 09:00 KST 주간 수집(결정 기록 15·16·19절): KRX 5년 시세 채우기, ECOS 거시 지표,
- * 현재 구성종목 전체의 정기보고서 감지·수집. 새 보고서 판정은 collect가 접수번호로 한다
+ * 현재 구성종목 전체의 정기보고서 감지·수집, KRX 시세에서 사라진 구성종목 표시. 새 보고서 판정은 collect가 접수번호로 한다
  */
 // ponytail: /admin 인증 없음 (A07 전까지 로컬 전용)
 @RestController
@@ -34,12 +35,15 @@ class WeeklyCollection {
 	private final Krx krx;
 	private final MacroController macro;
 	private final DartController dart;
+	private final ConstituentController constituents;
 
-	WeeklyCollection(JdbcClient jdbc, Krx krx, MacroController macro, DartController dart) {
+	WeeklyCollection(JdbcClient jdbc, Krx krx, MacroController macro, DartController dart,
+			ConstituentController constituents) {
 		this.jdbc = jdbc;
 		this.krx = krx;
 		this.macro = macro;
 		this.dart = dart;
+		this.constituents = constituents;
 	}
 
 	@Scheduled(cron = "0 0 9 * * SAT", zone = "Asia/Seoul")
@@ -58,6 +62,8 @@ class WeeklyCollection {
 		LocalDate trade = LocalDate.parse(priceDate, YMD);
 		out.put("priceDate", priceDate);
 		out.put("krxCalls", krx.backfill(trade.minusYears(5).minusDays(10), trade));
+
+		out.put("missing", constituents.checkListing(priceDate).get("missing"));
 
 		macro.macro(w.asOf());
 
