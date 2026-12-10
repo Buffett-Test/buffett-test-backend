@@ -34,7 +34,7 @@ import com.buffetttest.data.krx.PriceHistory;
 // A02: 시세·가치지표(valuation, E16)와 시세 추이(priceHistory, E17). 스냅샷 조립(A03)과 사전 선별(B02)이 쓴다.
 // KRX 시세는 내부 계산용이며 공개 영역에 내보내지 않는다.
 @RestController
-class ValuationController {
+public class ValuationController {
 
 	private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
 	private static final ZoneOffset KST = ZoneOffset.ofHours(9);
@@ -85,7 +85,7 @@ class ValuationController {
 
 	/** priceDate: 배치 공통 종가 거래일(YYYYMMDD). asOf: 자료 마감(예 2026-12-19T09:00:00+09:00) */
 	@GetMapping("/v1/valuation")
-	Map<String, Object> valuation(@RequestParam String stockCode, @RequestParam("priceDate") String requested, @RequestParam OffsetDateTime asOf) {
+	public Map<String, Object> valuation(@RequestParam String stockCode, @RequestParam("priceDate") String requested, @RequestParam OffsetDateTime asOf) {
 		// 목요일이 휴장이면 직전 거래일 종가 (결정 기록 16절)
 		String priceDate = krx.tradingDay(requested);
 		// 공시는 접수일 다음 날 00:00에 가용했다고 보므로 마감 전날까지 접수된 보고서를 쓴다
