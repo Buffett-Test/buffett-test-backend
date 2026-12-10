@@ -164,7 +164,7 @@ class ElementsController {
 				"excerpts", excerpts, "issues", issues);
 	}
 
-	private static Map<String, Object> source(String id, Period period, Report r) {
+	static Map<String, Object> source(String id, Period period, Report r) {
 		String type = switch (period.month()) {
 			case 3 -> "Q1";
 			case 6 -> "H1";

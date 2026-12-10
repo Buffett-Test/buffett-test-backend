@@ -19,3 +19,7 @@ krx:
 dart:
   url: ${DART_URL:https://opendart.fss.or.kr/api}
   key: ${DART_API_KEY:}
+
+ecos:
+  url: ${ECOS_URL:https://ecos.bok.or.kr/api}
+  key: ${ECOS_API_KEY:}
