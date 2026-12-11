@@ -138,6 +138,29 @@ class WeeklyEvaluationLiveTest {
 		System.out.printf("B02-04 live record small=%s selection=%s%n", smalls,
 				store.selectionHistory(BATCH.batchId(), WINDOW.publicationCutoff()));
 
+		// B03-01: Small attempts keep the pinned snapshot and the provisional comparability; the Large result of the
+		// real worker splits into one final outcome per entry, each tied to that Small attempt and snapshot.
+		smalls.forEach(attempt -> {
+			assertEquals(PINNED.get(attempt.companyId()), attempt.snapshotId());
+			assertNotNull(attempt.comparabilityStatus());
+		});
+		var first = store.selectionHistory(BATCH.batchId(), WINDOW.publicationCutoff()).getFirst();
+		assertEquals(List.of("PARTIAL", String.valueOf(result.get("batchResult"))),
+				List.of(first.completion(), first.batchResult()));
+		assertNull(first.outcomeIssue());
+		var firstEntries = store.selectionEntries(selectionId);
+		assertEquals(companies, firstEntries.stream().map(EvaluationBatchStore.SelectionEntryRecord::companyId).toList());
+		for (var entry : firstEntries) {
+			assertNotNull(entry.outcome(), entry.companyId());
+			if (UNKNOWN.equals(entry.companyId())) {
+				assertEquals(List.of("NOT_EVALUATED", "NOT_EVALUATED"), List.of(entry.runStatus(), entry.outcome()));
+				assertNull(entry.evaluationId());
+			} else {
+				assertEquals(PINNED.get(entry.companyId()), entry.snapshotId());
+			}
+		}
+		System.out.printf("B03-01 live entries %s%n", firstEntries);
+
 		// B02-04: reselection on the same batch, pinned snapshots and current Small attempts with a new selectionId.
 		var again = runner.reselect(BATCH, selectionId).orElseThrow();
 		assertTrue(!again.selectionId().equals(selectionId));
@@ -150,6 +173,13 @@ class WeeklyEvaluationLiveTest {
 		assertEquals(List.of(false, true), history.stream().map(EvaluationBatchStore.SelectionAttempt::current).toList());
 		assertTrue(!history.get(1).jobId().equals(history.get(0).jobId()));
 		System.out.printf("B02-04 live reselection %s -> %s job=%s%n", selectionId, again.selectionId(), again.jobId());
+
+		// B03-01: the reselection adds its own entries and outcomes; the first selection's record is unchanged.
+		assertEquals(firstEntries, store.selectionEntries(selectionId));
+		assertEquals(result, store.selectionResult(selectionId).orElseThrow().result());
+		assertNull(history.get(1).outcomeIssue());
+		assertTrue(store.selectionEntries(again.selectionId()).stream().allMatch(entry -> entry.outcome() != null));
+		System.out.printf("B03-01 live reselection entries %s%n", store.selectionEntries(again.selectionId()));
 	}
 
 	private static String loopback(String name) {

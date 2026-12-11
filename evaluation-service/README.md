@@ -152,13 +152,38 @@
 
 - **Large 결과의 검증·저장**: 이 단계는 접수와 `jobId` 저장까지다. 집계 재계산·저장·게시 판단은 B03·B04에서 한다.
 
+## B03-01 Small·Large 결과 분리 저장과 불변 이력
+
+결정 기록의 "Small 잠정 평가와 Large 최종 판단은 구분 저장", 시스템 구조의 "평가 기록은 변경 불가로 저장"·"정상 후보 0개와 평가 실패를 구분해 저장", 운영 API §1의 "완료한 이전 시도가 현재 시도를 덮어쓰지 않게 한다"를 평가 스키마(V5)에 반영했다. 기준 architecture `origin/main` b645b09.
+
+| 기록 | 저장 위치 | 내용 |
+| --- | --- | --- |
+| Small 평가(기업·시도별) | `evaluation_batch_small_attempt` | 시도마다 `snapshot_id`를 함께 저장한다. 값은 배치 대상에 고정된 스냅샷에서 복사하므로 복구한 시도도 같은 스냅샷이다. 원문 `result`/`error`와 함께 워커가 보고한 잠정 판단 `comparability_status`·`time_status`를 따로 둔다. |
+| Large 선정(배치 시도별) | `evaluation_batch_selection` | 원문 `result`/`error`와 워커가 보고한 `completion`·`batch_result`. 정상 후보 0개(`COMPLETED`+`NO_CANDIDATES_AMONG_COMPARED`)와 선정 실패(`FAILED`+`error`)가 다른 행 상태로 남는다. |
+| Large 기업별 최종 판단 | `evaluation_selection_entry` (신규) | 선정 시작 때 요청 항목 순서대로 기업·`runStatus`·기대 평가 ID·기대 스냅샷 ID·`reviewReason`을 쓴다. 결과를 기록할 때 `verdicts`(CANDIDATE·NOT_APPLICABLE)와 `notCompared`(6개 상태)에서 기업별 `outcome`·사유를 한 번 쓴다. |
+
+- **스냅샷 참조**: 선정 항목의 (기업, 평가 ID, 스냅샷 ID)는 같은 배치의 Small 시도 (기업, 평가 ID, 스냅샷 ID)를 외래 키로 가리킨다. 다른 기업의 시도나 고정되지 않은 스냅샷을 가리키는 선정은 저장되지 않고, 그 선정 시작은 전체가 취소된다.
+- **기업별 판단 분리 조건**(`SelectionOutcomes`): Large 결과가 요청의 모든 기업을 정확히 한 번, 그 항목의 평가 ID로(`notCompared`는 `null` 허용) 다루고 판정·상태와 `completion`·`batchResult`가 계약 값일 때만 기업별 `outcome`을 쓴다. 아니면 원문은 저장하고 `outcome_issue`에 첫 사유를 남기며 기업별 `outcome`은 비워 둔다. 집계·후보 상한·`publishable`·`normalZeroCandidates` 재계산과 핵심 근거 검산은 B03-02에서 한다.
+- **불변 이력(DB 트리거)**: 배치·대상·Small 시도·선정·선정 항목은 삭제·`TRUNCATE`할 수 없다. 식별자, 배치 입력, 고정 스냅샷, 선정 요청·시작 시각, 선정 항목의 입력은 바꿀 수 없다. `job_id`와 종료 결과(및 함께 쓰는 잠정 판단·`completion`·`batch_result`·`outcome_issue`, 기업별 `outcome`)는 비어 있을 때 한 번만 쓴다. 움직일 수 있는 값은 현재 시도 포인터(대상의 `evaluation_id`, 배치의 `current_selection_id`)뿐이다. 재평가·재선정은 새 행을 추가한다.
+- **조회**(`EvaluationBatchStore`): `smallHistory`(스냅샷·잠정 판단 포함), `smallResult(evaluationId)`, `selectionHistory`(보고된 `completion`·`batchResult`·`outcome_issue` 포함), `selectionEntries(selectionId)`, `selectionResult(selectionId)`. 이전·현재 시도 모두 조회된다. 외부 API는 B03-03 이후에 정한다.
+
+### 검증 (2026-12-11, 기준 ee5ecd9 + 작업 트리, main 92860c9 병합 후 재실행)
+
+- `EvaluationBatchStorePostgresTest` 4건 추가(총 11건): Small·Large 분리 저장과 기업별 스냅샷 참조·최종 판단, 재평가(새 평가 ID·같은 스냅샷)와 재선정 두 번(정상 0개, 실패) 뒤 이전 Small·선정·선정 항목 행이 바이트 단위로 같음, 직접 SQL의 수정·삭제·`TRUNCATE` 17종, 다른 기업의 Small 시도를 가리키는 항목 삽입, 잘못된 스냅샷을 가리키는 선정 시작이 모두 거부되고 전체 기록이 그대로임, 항목과 맞지 않는 Large 결과는 원문과 사유만 저장됨.
+- `SelectionOutcomesTest` 2건: 기업별 판단 분리와 누락·중복·요청 밖 기업·다른 평가 ID·평가 없는 비교·계약 밖 값의 거부.
+- 기존 B02 Postgres 테스트의 선정 요청 표본은 실제 요청 형식(`EvaluationBatch.selectionRequest`)으로 바꿨다. 선정 시작에 `entries`가 필요해졌기 때문이며 기대값은 바꾸지 않았다.
+- 실행 결과: 일회용 PostgreSQL 19에서 `:evaluation-service:test :evaluation-service:bootJar --rerun-tasks` 종료 코드 0, 88건 중 87건 통과, 실패 0, 스킵 1(로컬 Processor 연동 테스트 `WeeklyEvaluationLiveTest`, 이번에는 data-service·Processor를 띄우지 않음).
+- main 92860c9 병합(fast-forward) 후 재실행: `:evaluation-service:test :evaluation-service:bootJar :data-service:test :data-service:bootJar --rerun-tasks` 종료 코드 0. 평가 서비스 88건 중 87건 통과·스킵 1(같은 연동 테스트), PostgreSQL 이력 11건 스킵 0. data-service 72건 통과.
+- 로컬 격리 연동(`WeeklyEvaluationLiveTest`, 인계받은 버전 아님): 위 B02-03 준비대로 일회용 PostgreSQL 19에 이 작업 트리(main 92860c9 + B03-01)로 빌드한 data-service와 로컬 Processor 601104f(가짜 모델, 런타임 전용 역할)를 붙였다. 2026-W49 배치(005930, 105560, 미수집 999999)에서 Small 기록은 고정 스냅샷 ID와 잠정 판단(`COMPARABLE`·`VERIFIED`)을 가졌다. 첫 선정(`PARTIAL`·`SELECTED`)은 `outcome_issue` 없이 기업별로 CANDIDATE 2곳과 999999의 NOT_EVALUATED(평가·스냅샷 ID 없음)로 나뉘었다. 재선정 뒤에도 첫 선정의 항목·결과는 같았고, 재선정은 자기 항목과 판단을 따로 가졌다. Processor `jobs`는 Small 2건, Large 2건이며 요청 ID가 모두 달랐다.
+- 연동 포함 실행 결과: `:evaluation-service:test :evaluation-service:bootJar --rerun-tasks` 종료 코드 0, 88건 통과, 실패 0, 스킵 0.
+
 ## B02 검증 진입점
 
 Backend 루트에서 `.\gradlew.bat :evaluation-service:test :evaluation-service:bootJar`를 사용한다. 루프백 계약 테스트와 배치 조정 테스트는 기본 실행에 포함된다. PostgreSQL 이력 테스트는 별도로 준비한 테스트 전용 `buffett_b02_test`에서만 실행한다. `B02_TEST_JDBC_URL`은 5432보다 큰 포트를 사용하는 `127.0.0.1`의 PostgreSQL URL, `B02_TEST_JDBC_USER`와 `B02_TEST_JDBC_PASSWORD`는 해당 DB에만 접근하는 테스트 자격 증명이다. 실행할 때마다 생성한 스키마에서 Flyway를 적용하고, 테스트를 마치면 그 스키마를 정리한다. 환경 변수가 없으면 이 테스트는 건너뛴다.
 
 ### PostgreSQL 이력 테스트 준비
 
-테스트(`EvaluationBatchStorePostgresTest`)는 접속 전에 대상을 검사한다. 호스트는 `127.0.0.1`(`localhost` 불가), 포트는 5432 초과, DB 이름은 `buffett_b02_test`이어야 하며 URL에 쿼리나 사용자 정보를 넣지 않는다. 조건이 어긋나면 접속하지 않고 실패한다. 공유 DB·운영 DB·Compose 기본값(`localhost:5432/buffett`)은 쓰지 않는다. 스키마와 마이그레이션은 테스트가 실행마다 임의 스키마를 만들어 Flyway(V1–V4)로 적용하고 끝나면 지우므로 따로 준비하지 않는다.
+테스트(`EvaluationBatchStorePostgresTest`)는 접속 전에 대상을 검사한다. 호스트는 `127.0.0.1`(`localhost` 불가), 포트는 5432 초과, DB 이름은 `buffett_b02_test`이어야 하며 URL에 쿼리나 사용자 정보를 넣지 않는다. 조건이 어긋나면 접속하지 않고 실패한다. 공유 DB·운영 DB·Compose 기본값(`localhost:5432/buffett`)은 쓰지 않는다. 스키마와 마이그레이션은 테스트가 실행마다 임의 스키마를 만들어 Flyway(V1–V5)로 적용하고 끝나면 지우므로 따로 준비하지 않는다.
 
 Backend 루트의 PowerShell에서 일회용 컨테이너로 실행한다. 비밀번호는 실행할 때마다 만들고 파일이나 기록에 남기지 않는다.
 
@@ -179,4 +204,4 @@ Remove-Item Env:B02_TEST_JDBC_URL, Env:B02_TEST_JDBC_USER, Env:B02_TEST_JDBC_PAS
 
 - 이미지는 Compose와 같은 `postgres:19`다. 55432가 사용 중이면 5432보다 큰 다른 포트로 바꾸고 URL도 함께 바꾼다.
 - `--rerun-tasks`로 이전 결과의 재사용을 막는다.
-- 실행 여부는 `build/test-results/test/TEST-com.buffetttest.evaluation.EvaluationBatchStorePostgresTest.xml`의 `tests="7" skipped="0" failures="0"`로 확인한다. 건너뛰었다면 DB 테스트가 실행되지 않은 것이다.
+- 실행 여부는 `build/test-results/test/TEST-com.buffetttest.evaluation.EvaluationBatchStorePostgresTest.xml`의 `tests="11" skipped="0" failures="0"`로 확인한다. 건너뛰었다면 DB 테스트가 실행되지 않은 것이다.
