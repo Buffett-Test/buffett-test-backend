@@ -34,6 +34,12 @@ final class SelectionOutcomes {
 		Map<String, String> expected = new LinkedHashMap<>();
 		entries.forEach(entry -> expected.put(entry.companyId(), entry.evaluationId()));
 		Map<String, Outcome> outcomes = new LinkedHashMap<>();
+		if ("INVALID".equals(completion) && "INVALID_INPUT".equals(batchResult)
+				&& result.get("verdicts") instanceof List<?> verdicts && verdicts.isEmpty()
+				&& result.get("notCompared") instanceof List<?> notCompared && notCompared.isEmpty()) {
+			// An invalid batch has no company list (EvaluationEngine API §3); no entry gets an outcome.
+			return new Split(completion, batchResult, null, Map.of());
+		}
 		String issue = collect(result.get("verdicts"), "verdicts", "verdict", VERDICTS, false, expected, outcomes);
 		if (issue == null) {
 			issue = collect(result.get("notCompared"), "notCompared", "status", NOT_COMPARED, true, expected, outcomes);
