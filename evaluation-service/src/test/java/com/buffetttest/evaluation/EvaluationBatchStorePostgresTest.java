@@ -428,6 +428,7 @@ class EvaluationBatchStorePostgresTest {
 		store.recordSelectionResult(BATCH.batchId(), "SEL-1", new TerminalResult("COMPLETED", result, null, T0.plusHours(1)),
 				new SelectionVerification.Verification(false, false, List.of("fixture")));
 		assertThrows(IllegalStateException.class, () -> service.issue(BATCH.batchId(), CUTOFF));
+		assertTrue(service.publication(BATCH.batchId(), CUTOFF).isEmpty(), "a blocked result is held");
 		assertThrows(DataAccessException.class, () -> reports.insert("RPT-x", BATCH.batchId(), "SEL-1", new byte[32],
 				Map.of(), T0));
 
@@ -443,11 +444,19 @@ class EvaluationBatchStorePostgresTest {
 		assertTrue(issued.reportUrl().startsWith("https://buffett.example/r/"), issued.reportUrl());
 		String token = issued.reportUrl().substring("https://buffett.example/r/".length());
 		assertEquals(issued, service.issue(BATCH.batchId(), CUTOFF), "issuing again returns the same link");
+		// B03-04: the publication carries the same selection and link, and its summary comes from the frozen report.
+		var publication = service.publication(BATCH.batchId(), CUTOFF).orElseThrow();
+		assertEquals(List.of("SEL-2", "CANDIDATES", issued.reportUrl()),
+				List.of(publication.get("selectionId"), publication.get("kind"), publication.get("reportUrl")));
+		assertEquals("A", ((Map<?, ?>) ((List<?>) publication.get("candidates")).getFirst()).get("companyId"));
+		assertEquals(publication, service.publication(BATCH.batchId(), CUTOFF).orElseThrow());
 		assertEquals(1, reports.reports(BATCH.batchId()).size());
 
 		// The token opens the body as issued, with no expiry: years later it is the same.
 		var body = service.lookup(token).orElseThrow();
 		assertEquals("SEL-2", body.get("selectionId"));
+		assertEquals(ReportStore.kst(issued.issuedAt()), body.get("issuedAt"));
+		assertTrue(((String) body.get("issuedAt")).endsWith("+09:00"));
 		assertEquals("A", ((Map<?, ?>) ((List<?>) body.get("candidates")).getFirst()).get("companyId"));
 		clock.set(CUTOFF.plusYears(5).toInstant());
 		assertEquals(body, service.lookup(token).orElseThrow());

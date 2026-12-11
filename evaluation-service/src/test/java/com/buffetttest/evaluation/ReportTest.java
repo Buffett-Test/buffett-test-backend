@@ -139,6 +139,35 @@ class ReportTest {
 		verify(reports, never()).liveBody(any());
 	}
 
+	@Test
+	void aNormalZeroWeekGetsALinkFreeNoticeAndEveryOtherResultIsHeld() {
+		var store = mock(EvaluationBatchStore.class);
+		var reports = mock(ReportStore.class);
+		var service = new ReportService(store, reports, mock(EvaluationClients.class), new ReportTokens(KEY),
+				"https://buffett.example", Clock.systemUTC());
+		Map<String, Object> zero = Map.of("selectionId", "SEL-0", "meta", Map.of("asOf", "2026-12-05T09:00:00+09:00"));
+		when(store.currentSelectionRecordedBy("2026-W49", CUTOFF)).thenReturn(Optional.of(
+				new EvaluationBatchStore.RecordedSelection("SEL-0", zero, CUTOFF, false, true)));
+		assertEquals(Map.of("selectionId", "SEL-0", "kind", "NO_CANDIDATES", "asOf", "2026-12-05T09:00:00+09:00",
+				"candidates", List.of()), withoutNull(service.publication("2026-W49", CUTOFF).orElseThrow()));
+		assertTrue(service.publication("2026-W49", CUTOFF).orElseThrow().containsKey("reportUrl"));
+
+		for (var held : List.of(new EvaluationBatchStore.RecordedSelection("SEL-0", zero, CUTOFF, false, false),
+				new EvaluationBatchStore.RecordedSelection("SEL-0", zero, CUTOFF, null, null))) {
+			when(store.currentSelectionRecordedBy("2026-W49", CUTOFF)).thenReturn(Optional.of(held));
+			assertTrue(service.publication("2026-W49", CUTOFF).isEmpty());
+		}
+		when(store.currentSelectionRecordedBy("2026-W49", CUTOFF)).thenReturn(Optional.empty());
+		assertTrue(service.publication("2026-W49", CUTOFF).isEmpty());
+		verify(reports, never()).insert(any(), any(), any(), any(), any(), any());
+	}
+
+	private static Map<String, Object> withoutNull(Map<String, Object> map) {
+		Map<String, Object> copy = new HashMap<>(map);
+		copy.values().removeIf(java.util.Objects::isNull);
+		return copy;
+	}
+
 	// --- endpoint ---
 
 	@Test

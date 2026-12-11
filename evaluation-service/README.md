@@ -242,7 +242,7 @@ Large가 `COMPLETED`이면 저장된 선정 요청과 결과를 대조해 두 �
   - 인용된 출처(`sourceId`·`kind`·`url`·`reportType`·`periodEnd`·`publishedAt`·`observationDate`·`availableBy`, 파생 출처의 입력 포함)
   - 기업명(`name`): 사전 선별 기록의 `selected[].name`. 이번에 선별 기록에 이름을 함께 저장하도록 했다. 이전 배치는 이름이 없다.
   - 넣지 않는 것: 내부 가치 범위(`valueRange`)·조건부 전망(`conditionalOutlook`, 예상 수익률), 가격 등급, 비교·시점 상태, 승인 조건 점검, 다른 기업의 판정·집계, 실행·모델 정보, 스냅샷 경로·기록 위치·버전 ID, 평가·스냅샷 ID, 선정되지 않은 기업.
-- **연결 대기**: 발급을 부르는 곳은 월요일 09:00 게시(B04)다. 폐기를 부르는 관리자 경로는 B07에서 정한다. 웹(`/r/{token}`)과 Gateway가 이 API를 어떻게 부르는지는 B05·Gateway와 맞춘다.
+- **연결 대기**: 발급을 부르는 곳은 월요일 09:00 게시(B04, 아래 B03-04의 `publication`)다. 폐기를 부르는 관리자 경로는 B07에서 정한다. 웹(`/r/{token}`)과 Gateway가 이 API를 어떻게 부르는지는 B05·Gateway와 맞춘다.
 
 ### 검증 (2026-12-11, 기준 48d32ec + 작업 트리)
 
@@ -255,6 +255,29 @@ Large가 `COMPLETED`이면 저장된 선정 요청과 결과를 대조해 두 �
 
 - **이용자 응답 필드**: 위 본문은 결정 기록·시스템 구조의 포함·제외 범위로 만든 제안이다. 화면에 보일 필드와 이름은 B05(웹 비공개 영역)에서 확정한다. 바뀌면 이후 발급분부터 적용되고, 이미 발급한 본문은 그대로다.
 - **`summary`와 `boundary`**: Large의 배치 요약(`summaryReason`)은 넣고 경계 문구(`boundary`)는 뺐다. 고지 문구는 웹과 알림이 붙인다.
+
+## B03-04 알림·웹에 같은 선정 ID·리포트 연결 예시 인계
+
+2026-12-11 결정(architecture 결정 기록 28절): 게시 요청에 후보별 요약을 담고, 알림 서비스는 평가 서비스를 다시 읽지 않는다. 리포트 응답은 제안안으로 인계한다.
+
+- **게시 요청 만들기**(`ReportService.publication(batchId, cutoff)`, `PublicationRequest`): 게시 마감에 유효한 현재 선정이
+  - 검산에서 `publishable: true`면 리포트를 발급(이미 있으면 같은 링크)하고 `kind: CANDIDATES`, `reportUrl`, `asOf`, 후보별 `companyId`·`name`·`summary`(Large `shareSummary`)·`keyEvidence`(선정 사유, 다음 가격 근거가 먼저 인용한 그 기업 근거 최대 2개의 `id`·`excerpt`·`periodUnit`)를 만든다. 값은 모두 발급 당시 고정한 리포트 본문에서 가져오므로 채널 글과 링크의 리포트가 같다.
+  - 검산에서 `normalZeroCandidates: true`면 `kind: NO_CANDIDATES`, 링크·후보 없음.
+  - 그 밖(검산 문제, PARTIAL, 기록 없음, B03-02 이전 기록)은 요청을 만들지 않는다(보류).
+  - 발송, 같은 `selectionId` 중복 방지와 본문이 다른 요청의 `409`, `UNKNOWN`은 B04에서 한다.
+- **리포트 발급 시각**: 조회 응답의 `issuedAt`을 KST(`+09:00`)로 낸다.
+- **인계 예시**(architecture `docs/architecture/examples`): `notification-publish-request.json`(FULL), `notification-publish-no-candidates.json`(ZERO), `report-response.json`(웹 비공개 영역, 제안). 세 파일은 architecture의 FULL·ZERO 예시(`large-request-*.json`, `large-job-completed-*.json`, `snapshot-response.json`, `report-issued.json`)를 `src/test/resources/examples/`에 복사해 이 코드로 만든 값이다. `PublicationExamplesTest`가 같은 입력으로 다시 만들어 인계 예시와 같은지 확인하므로, 코드나 예시 한쪽만 바뀌면 테스트가 실패한다.
+
+### 검증 (2026-12-11, 기준 1baae0a + 작업 트리)
+
+- `PublicationExamplesTest` 3건: FULL 예시가 검산을 통과해 `publishable: true`이고 리포트 본문·게시 요청이 인계 예시와 같음(같은 `selectionId`·`reportUrl`), ZERO 예시가 정상 0개이고 링크 없는 공지와 같음, 핵심 근거 순서(다른 기업 인용 제외, 최대 2개)와 다른 선정·후보 없는 본문 거부.
+- `ReportTest` 1건 추가(총 8건): 정상 0개의 공지, 검산 문제·B03-02 이전 기록·기록 없음의 보류와 발급 없음.
+- `EvaluationBatchStorePostgresTest`: 검산에서 막힌 선정은 보류, 게시 요청의 링크가 발급 링크와 같고 다시 만들어도 같음, 조회 `issuedAt`이 KST.
+
+### B03-04 남은 점
+
+- 알림 서비스의 `POST /v1/publications` 구현과 발송·중복·`409`·`UNKNOWN`은 B04다.
+- 리포트 화면 필드는 웹 비공개 영역(B05)에서 확정한다. 바뀌면 `ReportBody`와 예시를 함께 고치고 이후 발급분부터 적용된다.
 
 ## B02 검증 진입점
 
