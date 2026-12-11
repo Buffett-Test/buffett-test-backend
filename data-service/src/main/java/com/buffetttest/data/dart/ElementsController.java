@@ -31,7 +31,7 @@ import tools.jackson.databind.JsonNode;
 // A01-03: 수집해 둔 OpenDART 원본으로 ①③⑨⑫⑮ 절을 만든다. 스냅샷 조립·해시(A03)가 이 결과를 쓴다.
 // 원본이 없으면 DartClient가 받아 저장한다. 정기보고서 목록은 /admin/dart/collect로 먼저 넣어야 한다.
 @RestController
-class ElementsController {
+public class ElementsController {
 
 	private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
 
@@ -46,7 +46,7 @@ class ElementsController {
 	}
 
 	@GetMapping("/v1/elements")
-	Map<String, Object> elements(@RequestParam String stockCode, @RequestParam String baseDate) {
+	public Map<String, Object> elements(@RequestParam String stockCode, @RequestParam String baseDate) {
 		String corp = jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?").param(stockCode)
 				.query(String.class).optional()
 				.orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "고유번호 없음: " + stockCode));

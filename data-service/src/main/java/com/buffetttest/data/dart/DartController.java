@@ -37,7 +37,7 @@ import static org.springframework.http.HttpStatus.UNPROCESSABLE_CONTENT;
 // A01-02: 정기보고서·재무 원본 수집. 값 추출(15개 요소)은 A01-03에서 dart_raw·dart_document를 읽어 만든다.
 // ponytail: /admin 인증 없음 (A07 전까지 로컬 전용)
 @RestController
-class DartController {
+public class DartController {
 
 	private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
 
@@ -98,7 +98,7 @@ class DartController {
 	 */
 	@PostMapping("/admin/dart/collect")
 	@Transactional
-	Map<String, Object> collect(@RequestParam String stockCode, @RequestParam String baseDate) {
+	public Map<String, Object> collect(@RequestParam String stockCode, @RequestParam String baseDate) {
 		String corp = jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?").param(stockCode)
 				.query(String.class).optional()
 				.orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "고유번호 없음. /admin/dart/corp-codes/refresh 먼저: " + stockCode));
@@ -162,6 +162,7 @@ class DartController {
 		});
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("corpCode", corp);
+		out.putAll(Industry.of(dart, corp)); // 사전 선별에서 쓸 업종코드를 토요일에 미리 받아 둔다
 		out.put("fsDiv", fs);
 		out.put("reports", reports);
 		out.put("dartCalls", dart.fetched - before);

@@ -70,4 +70,24 @@ class PriceHistoryTest {
 		List<Day> h = List.of(new Day("20261216", 100, 0, 1, 100));
 		assertThrows(IllegalArgumentException.class, () -> PriceHistory.section(h, "20261217"));
 	}
+
+	// 12/11(금)~12/17(목) 5거래일. 12/14 거래정지는 종가가 전일과 같고 거래량 0으로 온다
+	private static final List<Day> RECENT = List.of(new Day("20261210", 100, 0, 5, 100), new Day("20261211", 100, 0, 5, 100),
+			new Day("20261214", 100, 0, 0, 100), new Day("20261215", 100, 0, 0, 100), new Day("20261216", 100, 0, 3, 100),
+			new Day("20261217", 100, 0, 3, 100));
+
+	@Test
+	void 최근_5거래일만_다_받았으면_거래량_0일_수를_준다() {
+		// 5년 구간 앞쪽이 비어 있어도 최근 5거래일(12/11~12/17)에 받지 않은 평일이 없으면 판정한다
+		assertEquals(2L, PriceHistory.zeroVolumeDays5(RECENT, "20261217",
+				(from, to) -> from.equals(LocalDate.of(2026, 12, 11)) && to.equals(LocalDate.of(2026, 12, 17)) ? 0 : 99));
+	}
+
+	@Test
+	void 최근_5거래일에_받지_않은_날이_있으면_판정하지_않는다() {
+		assertNull(PriceHistory.zeroVolumeDays5(RECENT, "20261217", (from, to) -> 1));
+		// 5거래일이 안 쌓였거나 기준일 시세가 없어도 판정 불가
+		assertNull(PriceHistory.zeroVolumeDays5(RECENT.subList(2, 6), "20261217", (from, to) -> 0));
+		assertNull(PriceHistory.zeroVolumeDays5(RECENT.subList(0, 5), "20261217", (from, to) -> 0));
+	}
 }

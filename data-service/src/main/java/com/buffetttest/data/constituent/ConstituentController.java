@@ -1,6 +1,7 @@
 package com.buffetttest.data.constituent;
 
 import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +21,7 @@ import com.buffetttest.data.krx.Krx;
 
 // 코스피200·코스닥150 근사 구성종목. 6·12월 정기 변경 때 관리자가 갱신을 한 번 부른다 (결정 기록 2026-11-26).
 @RestController
-class ConstituentController {
+public class ConstituentController {
 
 	// 시장, 지수 크기, 완충 폭(크기의 10%)
 	private record Market(String name, int size, int buffer) {}
@@ -39,12 +40,32 @@ class ConstituentController {
 	@GetMapping("/v1/constituents")
 	List<Map<String, Object>> list(@RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
 		return jdbc.sql("""
-				SELECT market, stock_code AS "stockCode", name, start_date::text AS "startDate", basis
+				SELECT market, stock_code AS "stockCode", name, start_date::text AS "startDate", basis,
+				    missing_since::text AS "missingSince"
 				FROM constituent
 				WHERE start_date <= :d AND (end_date IS NULL OR end_date > :d)
 				ORDER BY market, stock_code""")
 				.param("d", date)
 				.query().listOfRows();
+	}
+
+	/**
+	 * priceDate(YYYYMMDD, 두 시장 시세를 받아 둔 거래일)에 KRX 시세가 없는 현재 구성종목을 상장폐지 의심으로 표시하고,
+	 * 다시 나타난 종목은 표시를 지운다. 시장 이전은 시장을 가리지 않고 찾아 표시하지 않는다
+	 */
+	@PostMapping("/admin/constituents/check-listing")
+	@Transactional
+	public Map<String, Object> checkListing(@RequestParam String priceDate) {
+		LocalDate d = LocalDate.parse(priceDate, DateTimeFormatter.BASIC_ISO_DATE);
+		String listed = "EXISTS (SELECT 1 FROM krx_daily k WHERE k.bas_dd = :p AND k.isu_cd = c.stock_code)";
+		jdbc.sql("UPDATE constituent c SET missing_since = NULL WHERE end_date IS NULL AND missing_since IS NOT NULL AND " + listed)
+				.param("p", priceDate).update();
+		jdbc.sql("UPDATE constituent c SET missing_since = :d WHERE end_date IS NULL AND missing_since IS NULL AND NOT " + listed)
+				.param("p", priceDate).param("d", d).update();
+		return Map.of("missing", jdbc.sql("""
+				SELECT market, stock_code AS "stockCode", name, missing_since::text AS "missingSince"
+				FROM constituent WHERE end_date IS NULL AND missing_since IS NOT NULL ORDER BY market, stock_code""")
+				.query().listOfRows());
 	}
 
 	/**

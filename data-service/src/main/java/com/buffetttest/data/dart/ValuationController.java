@@ -34,7 +34,7 @@ import com.buffetttest.data.krx.PriceHistory;
 // A02: 시세·가치지표(valuation, E16)와 시세 추이(priceHistory, E17). 스냅샷 조립(A03)과 사전 선별(B02)이 쓴다.
 // KRX 시세는 내부 계산용이며 공개 영역에 내보내지 않는다.
 @RestController
-class ValuationController {
+public class ValuationController {
 
 	private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
 	private static final ZoneOffset KST = ZoneOffset.ofHours(9);
@@ -62,6 +62,7 @@ class ValuationController {
 	@GetMapping("/v1/screening-metrics")
 	Map<String, Object> screening(@RequestParam("priceDate") String requested, @RequestParam OffsetDateTime asOf) {
 		String priceDate = krx.tradingDay(requested);
+		LocalDate trade = LocalDate.parse(priceDate, YMD);
 		List<Map<String, Object>> companies = new ArrayList<>(), failed = new ArrayList<>();
 		List<Map<String, String>> members = jdbc.sql("SELECT stock_code, name, market FROM constituent WHERE end_date IS NULL ORDER BY market, stock_code")
 				.query((rs, i) -> Map.of("stockCode", rs.getString(1), "name", rs.getString(2), "market", rs.getString(3))).list();
@@ -71,21 +72,28 @@ class ValuationController {
 				@SuppressWarnings("unchecked")
 				Map<String, Object> sections = (Map<String, Object>) v.get("sections");
 				@SuppressWarnings("unchecked")
-				Map<String, Object> val = (Map<String, Object>) sections.get("valuation"), ph = (Map<String, Object>) sections.get("priceHistory");
-				companies.add(obj("companyId", c.get("stockCode"), "name", c.get("name"), "market", c.get("market"),
-						"marketCap", val.get("marketCap"), "zeroVolumeDays5", ph.get("zeroVolumeDays5"),
+				Map<String, Object> val = (Map<String, Object>) sections.get("valuation");
+				Map<String, Object> row = obj("companyId", c.get("stockCode"), "name", c.get("name"), "market", c.get("market"));
+				// 업종코드·기업 유형: A06 라벨 전까지 DART 업종코드 규칙(결정 기록 20절). 스냅샷에는 넣지 않는다
+				row.putAll(Industry.of(dart, jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?")
+						.param(c.get("stockCode")).query(String.class).single()));
+				// 거래정지 판정은 최근 5거래일만 있으면 된다. 5년 구간이 비어 priceHistory가 NOT_FOUND여도 준다(결정 기록 22절)
+				Long zeroVolumeDays5 = PriceHistory.zeroVolumeDays5(krx.history(c.get("stockCode"), trade.minusDays(30), priceDate), priceDate,
+						krx::missingDays);
+				row.putAll(obj("marketCap", val.get("marketCap"), "zeroVolumeDays5", zeroVolumeDays5,
 						"screeningMetrics", val.get("screeningMetrics"), "issues", v.get("issues")));
+				companies.add(row);
 			} catch (ResponseStatusException e) {
 				failed.add(obj("companyId", c.get("stockCode"), "name", c.get("name"), "reason", e.getReason()));
 			}
 		}
-		return obj("priceDate", LocalDate.parse(priceDate, YMD).toString(), "asOf", asOf.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX")),
+		return obj("priceDate", trade.toString(), "asOf", asOf.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX")),
 				"companies", companies, "failed", failed);
 	}
 
 	/** priceDate: 배치 공통 종가 거래일(YYYYMMDD). asOf: 자료 마감(예 2026-12-19T09:00:00+09:00) */
 	@GetMapping("/v1/valuation")
-	Map<String, Object> valuation(@RequestParam String stockCode, @RequestParam("priceDate") String requested, @RequestParam OffsetDateTime asOf) {
+	public Map<String, Object> valuation(@RequestParam String stockCode, @RequestParam("priceDate") String requested, @RequestParam OffsetDateTime asOf) {
 		// 목요일이 휴장이면 직전 거래일 종가 (결정 기록 16절)
 		String priceDate = krx.tradingDay(requested);
 		// 공시는 접수일 다음 날 00:00에 가용했다고 보므로 마감 전날까지 접수된 보고서를 쓴다

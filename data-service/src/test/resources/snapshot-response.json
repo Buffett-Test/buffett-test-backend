@@ -1,0 +1,458 @@
+{
+  "schemaVersion": 2,
+  "snapshotId": "SN-06d6dfbf7c322f33",
+  "companyId": "005930",
+  "asOf": "2026-12-19T09:00:00+09:00",
+  "priceDate": "2026-12-17",
+  "createdAt": "2026-12-19T09:05:12+09:00",
+  "basis": {
+    "consolidation": "CONSOLIDATED",
+    "currency": "KRW",
+    "amountUnit": "WON"
+  },
+  "sources": [
+    {
+      "sourceId": "S1",
+      "kind": "DART_REPORT",
+      "versionId": "20261114000123",
+      "reportType": "Q3",
+      "rceptNo": "20261114000123",
+      "periodEnd": "2026-09-30",
+      "publishedAt": "2026-11-14",
+      "availability": {
+        "availableBy": "2026-11-15T00:00:00+09:00",
+        "method": "SOURCE_RECORD",
+        "recordRef": "records/S1/20261114000123"
+      },
+      "url": "https://example.invalid/sources/dart-q3"
+    },
+    {
+      "sourceId": "S2",
+      "kind": "KRX_PRICE",
+      "versionId": "krx-005930-20261217-v1",
+      "observationDate": "2026-12-17",
+      "availability": {
+        "availableBy": "2026-12-18T08:00:00+09:00",
+        "method": "SOURCE_RECORD",
+        "recordRef": "records/S2/krx-005930-20261217-v1"
+      },
+      "url": "https://example.invalid/sources/krx-close"
+    },
+    {
+      "sourceId": "S3",
+      "kind": "DART_REPORT",
+      "versionId": "20260319000001",
+      "reportType": "ANNUAL",
+      "rceptNo": "20260319000001",
+      "periodEnd": "2025-12-31",
+      "publishedAt": "2026-03-19",
+      "availability": {
+        "availableBy": "2026-03-20T00:00:00+09:00",
+        "method": "SOURCE_RECORD",
+        "recordRef": "records/S3/20260319000001"
+      },
+      "url": "https://example.invalid/sources/dart-annual"
+    },
+    {
+      "sourceId": "S4",
+      "kind": "ECOS",
+      "versionId": "ecos-2026-11-policy-rate-v1",
+      "publishedAt": "2026-12-01",
+      "availability": {
+        "availableBy": "2026-12-01T10:00:00+09:00",
+        "method": "SOURCE_RECORD",
+        "recordRef": "records/S4/ecos-2026-11-policy-rate-v1"
+      },
+      "url": "https://example.invalid/sources/ecos-rate"
+    }
+  ],
+  "fieldSources": {
+    "/sections/coreFinancials/rows/0": [
+      "S1"
+    ],
+    "/sections/coreFinancials/rows/1": [
+      "S1"
+    ],
+    "/sections/coreFinancials/rows/2": [
+      "S3"
+    ],
+    "/sections/coreFinancials/rows/3": [
+      "S3"
+    ],
+    "/sections/segments": [
+      "S1"
+    ],
+    "/sections/shareholderReturns/dividends/0": [
+      "S3"
+    ],
+    "/sections/businessOverview/summary": [
+      "S1"
+    ],
+    "/sections/operatingTrends": [
+      "S1"
+    ],
+    "/sections/rnd": [
+      "S1"
+    ],
+    "/sections/industryChanges/summary": [
+      "S1"
+    ],
+    "/sections/mdna/summary": [
+      "S3"
+    ],
+    "/sections/mdna/reportPeriodEnd": [
+      "S3"
+    ],
+    "/sections/audit": [
+      "S1"
+    ],
+    "/sections/contingencies": [
+      "S1"
+    ],
+    "/sections/governance": [
+      "S1"
+    ],
+    "/sections/disclosures": [
+      "S1"
+    ],
+    "/sections/subsequentEvents": [
+      "S1"
+    ],
+    "/sections/priceHistory": [
+      "S2"
+    ],
+    "/sections/valuation/screeningMetrics/0/value": [
+      "S1",
+      "S2",
+      "S3"
+    ],
+    "/sections/valuation/annualMetrics/0/value": [
+      "S2",
+      "S3"
+    ],
+    "/sections/valuation/annualMetrics/1/value": [
+      "S2",
+      "S3"
+    ],
+    "/sections/valuation/annualMetrics/2/value": [
+      "S3"
+    ],
+    "/sections/macroIndicators/items/0": [
+      "S4"
+    ],
+    "/sections/valuation/close": [
+      "S2"
+    ],
+    "/sections/valuation/marketCap": [
+      "S2"
+    ],
+    "/sections/valuation/tradingVolume": [
+      "S2"
+    ],
+    "/sections/valuation/listedShares": [
+      "S2"
+    ],
+    "/sections/valuation/turnoverRate": [
+      "S2"
+    ]
+  },
+  "sections": {
+    "coreFinancials": {
+      "evidenceId": "E01",
+      "sourceIds": [
+        "S1",
+        "S3"
+      ],
+      "presence": "PRESENT",
+      "rows": [
+        {
+          "period": "2026Q3",
+          "periodType": "CUMULATIVE",
+          "revenue": 200000000000000,
+          "operatingIncome": 30000000000000,
+          "netIncome": 25000000000000,
+          "netIncomeControlling": 24000000000000,
+          "totalAssets": 500000000000000,
+          "totalLiabilities": 100000000000000,
+          "totalEquity": 400000000000000,
+          "equityControlling": 390000000000000,
+          "cfo": 50000000000000,
+          "cfi": -30000000000000,
+          "cff": -5000000000000,
+          "capex": 25000000000000,
+          "cash": 90000000000000,
+          "borrowings": 20000000000000
+        },
+        {
+          "period": "2025Q3",
+          "periodType": "CUMULATIVE",
+          "netIncomeControlling": 27000000000000
+        },
+        {
+          "period": "FY2025",
+          "periodType": "FY",
+          "netIncomeControlling": 35000000000000,
+          "equityControlling": 390000000000000
+        },
+        {
+          "period": "FY2024",
+          "periodType": "FY",
+          "equityControlling": 350000000000000
+        }
+      ]
+    },
+    "segments": {
+      "evidenceId": "E02",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "PRESENT",
+      "rows": [
+        {
+          "period": "2026Q3",
+          "name": "부문 가",
+          "revenue": 120000000000000,
+          "operatingIncome": 20000000000000,
+          "share": 0.6
+        },
+        {
+          "period": "2026Q3",
+          "name": "부문 나",
+          "revenue": 80000000000000,
+          "operatingIncome": 10000000000000,
+          "share": 0.4
+        }
+      ]
+    },
+    "shareholderReturns": {
+      "evidenceId": "E03",
+      "sourceIds": [
+        "S1",
+        "S3"
+      ],
+      "presence": "PRESENT",
+      "dividends": [
+        {
+          "period": "2025",
+          "perShare": 1444,
+          "total": 9800000000000
+        }
+      ],
+      "capitalChanges": [],
+      "convertibles": [],
+      "bondsOutstanding": 0
+    },
+    "businessOverview": {
+      "evidenceId": "E04",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "PRESENT",
+      "summary": "부문 가와 부문 나에서 영업이익을 창출한다."
+    },
+    "operatingTrends": {
+      "evidenceId": "E05",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "PRESENT",
+      "summary": "고정 예시의 가짜 영업 동향.",
+      "kpis": [
+        {
+          "name": "가동률",
+          "value": 0.82,
+          "unit": "비율",
+          "period": "2026Q3"
+        }
+      ]
+    },
+    "rnd": {
+      "evidenceId": "E06",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "PRESENT",
+      "expense": 22000000000000,
+      "ratioToRevenue": 0.11,
+      "summary": "고정 예시의 가짜 연구개발 요약."
+    },
+    "industryChanges": {
+      "evidenceId": "E07",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "PRESENT",
+      "summary": "직전 보고서와 달라진 부분 없음(가짜)."
+    },
+    "mdna": {
+      "evidenceId": "E08",
+      "sourceIds": [
+        "S3"
+      ],
+      "presence": "PRESENT",
+      "reportPeriodEnd": "2025-12-31",
+      "summary": "사업보고서는 제품 믹스와 수익성의 관계를 설명한다."
+    },
+    "audit": {
+      "evidenceId": "E09",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "PRESENT",
+      "opinion": "적정",
+      "emphasis": null,
+      "keyAuditMatters": [],
+      "goingConcern": false,
+      "internalControlOpinion": "적정"
+    },
+    "contingencies": {
+      "evidenceId": "E10",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "PRESENT",
+      "items": [],
+      "others": {
+        "count": 0,
+        "total": 0
+      }
+    },
+    "sanctions": {
+      "evidenceId": "E11",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "NONE"
+    },
+    "governance": {
+      "evidenceId": "E12",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "PRESENT",
+      "largestHolder": {
+        "name": "최대주주(가짜)",
+        "ratio": 0.2
+      },
+      "changes": [],
+      "relatedTransactions": []
+    },
+    "disclosures": {
+      "evidenceId": "E13",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "PRESENT",
+      "summary": "진행 중인 주요 공시 없음(가짜)."
+    },
+    "subsequentEvents": {
+      "evidenceId": "E14",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "PRESENT",
+      "summary": "작성기준일 이후 특이 사항 없음(가짜)."
+    },
+    "listedHoldings": {
+      "evidenceId": "E15",
+      "sourceIds": [
+        "S1"
+      ],
+      "presence": "NOT_APPLICABLE"
+    },
+    "valuation": {
+      "evidenceId": "E16",
+      "sourceIds": [
+        "S1",
+        "S2",
+        "S3"
+      ],
+      "presence": "PRESENT",
+      "close": 70000,
+      "marketCap": 420000000000000,
+      "sector": "가짜 업종",
+      "sectorRank": 3,
+      "tradingVolume": 12000000,
+      "listedShares": 6000000000,
+      "turnoverRate": 0.002,
+      "screeningMetrics": [
+        {
+          "name": "PER",
+          "value": 13.125,
+          "period": "2025Q4~2026Q3",
+          "periodType": "TTM",
+          "unit": "MULTIPLE",
+          "scope": "연결 지배주주 · 보통주 귀속(합성 예시)",
+          "formula": "시가총액 ÷ (FY2025 귀속 순이익 - 2025년 1~3분기 귀속 순이익 + 2026년 1~3분기 귀속 순이익)"
+        }
+      ],
+      "annualMetrics": [
+        {
+          "name": "PER",
+          "value": 12,
+          "period": "FY2025",
+          "periodType": "FY",
+          "unit": "MULTIPLE",
+          "scope": "연결 지배주주 · 보통주 귀속(합성 예시)",
+          "formula": "시가총액 ÷ FY2025 귀속 순이익"
+        },
+        {
+          "name": "PBR",
+          "value": 1.076923,
+          "period": "FY2025",
+          "periodType": "FY",
+          "unit": "MULTIPLE",
+          "scope": "연결 지배주주 · 보통주 귀속(합성 예시)",
+          "formula": "시가총액 ÷ FY2025 기말 귀속 자본"
+        },
+        {
+          "name": "ROE",
+          "value": 0.094595,
+          "period": "FY2025",
+          "periodType": "FY",
+          "unit": "RATIO",
+          "scope": "연결 지배주주 · 보통주 귀속(합성 예시)",
+          "formula": "귀속 순이익 ÷ 기초·기말 평균 귀속 자본"
+        }
+      ]
+    },
+    "priceHistory": {
+      "evidenceId": "E17",
+      "sourceIds": [
+        "S2"
+      ],
+      "presence": "PRESENT",
+      "returns": {
+        "m1": 0.012,
+        "m3": 0.045,
+        "m6": -0.02,
+        "y1": 0.11,
+        "y3": 0.25,
+        "y5": 0.4
+      },
+      "volatility": {
+        "y1": 0.22,
+        "y5": 0.28
+      },
+      "fromHigh5y": -0.15,
+      "fromLow5y": 0.6,
+      "relativeVolume": 1.1,
+      "adjustments": []
+    },
+    "macroIndicators": {
+      "evidenceId": "E18",
+      "sourceIds": [
+        "S4"
+      ],
+      "presence": "PRESENT",
+      "items": [
+        {
+          "name": "기준금리",
+          "value": 0.025,
+          "unit": "RATIO",
+          "period": "2026-11"
+        }
+      ]
+    }
+  }
+}
