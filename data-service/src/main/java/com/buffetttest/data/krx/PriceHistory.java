@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.ToIntBiFunction;
 
 /**
  * KRX 일별 시세 → 스냅샷 priceHistory 절. prices.py의 규칙을 옮겼다.
@@ -105,6 +106,22 @@ public final class PriceHistory {
 		// 사전 선별 제외 조건 ①(최근 5영업일 연속 거래량 0) 판정용
 		out.put("zeroVolumeDays5", h.subList(Math.max(0, h.size() - 5), h.size()).stream().filter(d -> d.volume() == 0).count());
 		return out;
+	}
+
+	/**
+	 * 사전 선별 제외 조건 ①(최근 5영업일 연속 거래량 0) 판정값. 5년 구간이 비어 있어도 최근 5거래일만 다 받았으면 판정한다.
+	 * h는 과거 → priceDate 순. missingDays(from, to)는 그 구간에서 시세를 받지 않은 평일 수.
+	 * 5거래일이 안 쌓였거나 기준일 시세가 없거나 그 구간에 받지 않은 평일이 있으면 null(판정 불가)
+	 */
+	public static Long zeroVolumeDays5(List<Day> h, String priceDate, ToIntBiFunction<LocalDate, LocalDate> missingDays) {
+		if (h.size() < 5 || !h.getLast().date().equals(priceDate)) {
+			return null;
+		}
+		List<Day> recent = h.subList(h.size() - 5, h.size());
+		if (missingDays.applyAsInt(LocalDate.parse(recent.getFirst().date(), YMD), LocalDate.parse(priceDate, YMD)) > 0) {
+			return null;
+		}
+		return recent.stream().filter(d -> d.volume() == 0).count();
 	}
 
 	private static double mean(List<Double> v) {
