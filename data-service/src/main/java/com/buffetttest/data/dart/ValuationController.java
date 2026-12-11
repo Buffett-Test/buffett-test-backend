@@ -62,6 +62,7 @@ public class ValuationController {
 	@GetMapping("/v1/screening-metrics")
 	Map<String, Object> screening(@RequestParam("priceDate") String requested, @RequestParam OffsetDateTime asOf) {
 		String priceDate = krx.tradingDay(requested);
+		LocalDate trade = LocalDate.parse(priceDate, YMD);
 		List<Map<String, Object>> companies = new ArrayList<>(), failed = new ArrayList<>();
 		List<Map<String, String>> members = jdbc.sql("SELECT stock_code, name, market FROM constituent WHERE end_date IS NULL ORDER BY market, stock_code")
 				.query((rs, i) -> Map.of("stockCode", rs.getString(1), "name", rs.getString(2), "market", rs.getString(3))).list();
@@ -71,19 +72,22 @@ public class ValuationController {
 				@SuppressWarnings("unchecked")
 				Map<String, Object> sections = (Map<String, Object>) v.get("sections");
 				@SuppressWarnings("unchecked")
-				Map<String, Object> val = (Map<String, Object>) sections.get("valuation"), ph = (Map<String, Object>) sections.get("priceHistory");
+				Map<String, Object> val = (Map<String, Object>) sections.get("valuation");
 				Map<String, Object> row = obj("companyId", c.get("stockCode"), "name", c.get("name"), "market", c.get("market"));
 				// 업종코드·기업 유형: A06 라벨 전까지 DART 업종코드 규칙(결정 기록 20절). 스냅샷에는 넣지 않는다
 				row.putAll(Industry.of(dart, jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?")
 						.param(c.get("stockCode")).query(String.class).single()));
-				row.putAll(obj("marketCap", val.get("marketCap"), "zeroVolumeDays5", ph.get("zeroVolumeDays5"),
+				// 거래정지 판정은 최근 5거래일만 있으면 된다. 5년 구간이 비어 priceHistory가 NOT_FOUND여도 준다(결정 기록 22절)
+				Long zeroVolumeDays5 = PriceHistory.zeroVolumeDays5(krx.history(c.get("stockCode"), trade.minusDays(30), priceDate), priceDate,
+						krx::missingDays);
+				row.putAll(obj("marketCap", val.get("marketCap"), "zeroVolumeDays5", zeroVolumeDays5,
 						"screeningMetrics", val.get("screeningMetrics"), "issues", v.get("issues")));
 				companies.add(row);
 			} catch (ResponseStatusException e) {
 				failed.add(obj("companyId", c.get("stockCode"), "name", c.get("name"), "reason", e.getReason()));
 			}
 		}
-		return obj("priceDate", LocalDate.parse(priceDate, YMD).toString(), "asOf", asOf.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX")),
+		return obj("priceDate", trade.toString(), "asOf", asOf.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX")),
 				"companies", companies, "failed", failed);
 	}
 
