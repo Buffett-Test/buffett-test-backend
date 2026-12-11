@@ -162,6 +162,7 @@ public class DartController {
 		});
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("corpCode", corp);
+		out.putAll(Industry.of(dart, corp)); // 사전 선별에서 쓸 업종코드를 토요일에 미리 받아 둔다
 		out.put("fsDiv", fs);
 		out.put("reports", reports);
 		out.put("dartCalls", dart.fetched - before);
