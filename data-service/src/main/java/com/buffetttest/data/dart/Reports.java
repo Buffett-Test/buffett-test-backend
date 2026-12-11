@@ -40,7 +40,8 @@ final class Reports {
 		TreeMap<Period, Report> got = new TreeMap<>();
 		for (Map<String, String> r : rows) {
 			Matcher m = NAME.matcher(r.get("report_nm"));
-			if (!m.find() || r.get("rcept_dt").compareTo(baseDate) > 0) {
+			// [첨부정정]은 첨부서류만 고친 공시라 본문(document.xml)이 없다(014). 원래 보고서를 쓴다. [첨부추가]는 본문이 있어 그대로 쓴다
+			if (!m.find() || r.get("rcept_dt").compareTo(baseDate) > 0 || r.get("report_nm").contains("[첨부정정]")) {
 				continue;
 			}
 			int month = Integer.parseInt(m.group(3));

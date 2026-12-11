@@ -36,6 +36,8 @@ import com.buffetttest.data.krx.PriceHistory;
 @RestController
 public class ValuationController {
 
+	private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(ValuationController.class);
+
 	private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
 	private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
@@ -85,6 +87,10 @@ public class ValuationController {
 				companies.add(row);
 			} catch (ResponseStatusException e) {
 				failed.add(obj("companyId", c.get("stockCode"), "name", c.get("name"), "reason", e.getReason()));
+			} catch (RuntimeException e) {
+				// 한 기업의 예상 못 한 오류로 350곳 전체가 500이 되지 않게 그 기업만 실패로 남긴다
+				log.error("사전 선별 지표 계산 실패: {}", c.get("stockCode"), e);
+				failed.add(obj("companyId", c.get("stockCode"), "name", c.get("name"), "reason", "처리 오류: " + e));
 			}
 		}
 		return obj("priceDate", trade.toString(), "asOf", asOf.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX")),
@@ -114,8 +120,9 @@ public class ValuationController {
 		List<Map<String, Object>> issues = new ArrayList<>(), sources = new ArrayList<>();
 		Map<String, String> ids = new LinkedHashMap<>(); // 접수번호 → sourceId
 		java.util.function.BiFunction<Period, String, List<Map<String, String>>> st = (period, label) -> {
-			List<Map<String, String>> rows = Elements.beforeDeadline(rows(dart.get("fnlttSinglAcntAll", Map.of("corp_code", corp,
-					"bsns_year", "" + period.year(), "reprt_code", period.reprtCode(), "fs_div", fs), true)), baseDate, label, issues);
+			List<Map<String, String>> rows = Elements.beforeDeadline(Elements.statementsOrSeparate(div -> rows(dart.get("fnlttSinglAcntAll",
+					Map.of("corp_code", corp, "bsns_year", "" + period.year(), "reprt_code", period.reprtCode(), "fs_div", div), true)),
+					fs, label, issues), baseDate, label, issues);
 			String no = rows.isEmpty() ? null : rows.getFirst().get("rcept_no");
 			if (no != null && !ids.containsKey(no)) {
 				ids.put(no, "S" + (sources.size() + 1));

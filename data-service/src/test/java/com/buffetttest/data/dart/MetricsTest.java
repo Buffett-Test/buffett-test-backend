@@ -61,6 +61,18 @@ class MetricsTest {
 	}
 
 	@Test
+	void 감가상각비는_있고_영업이익이_없으면_EBITDA_지표는_null과_사유() {
+		// 금융업처럼 구조화 손익에 영업이익 행이 없는 회사. 예전에는 NPE로 사전 선별 전체가 500이었다
+		Fin noOp = new Fin("FY2025", true, 1000L, null, 80L, 800L, 900L, 450L, 300L, 100L, 120L, 50L, 25L, 100L, 40L, 10L);
+		Map<String, Object> out = build(noOp, List.of(noOp, FY24), List.of());
+		for (String name : new String[] {"NET_DEBT_TO_EBITDA", "EV_TO_EBITDA"}) {
+			Map<String, Object> m = metric(out, "annualMetrics", name);
+			assertNull(m.get("value"));
+			assertTrue(((String) m.get("reason")).contains("영업이익"), name);
+		}
+	}
+
+	@Test
 	void ROIC_세율은_0에서_50퍼센트로_자르고_세전_적자면_법정세율() {
 		assertEquals(0.5, Metrics.taxRate(80L, 100L));
 		assertEquals(0.0, Metrics.taxRate(-5L, 100L));

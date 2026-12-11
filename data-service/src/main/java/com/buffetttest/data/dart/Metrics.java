@@ -190,6 +190,7 @@ final class Metrics {
 	private static Map<String, Object> ebitda(String name, Long numerator, Fin f, String period, String scope, String formula) {
 		Long ebitda = f.op() == null || f.da() == null ? null : f.op() + f.da();
 		String reason = f.da() == null ? "구조화 현금흐름표에 감가상각비 행 없음(주석에만 있는 회사)"
+				: f.op() == null ? "영업이익 값 없음"
 				: numerator == null ? "순차입금 값 없음" : ebitda <= 0 ? "EBITDA 0 이하" : null;
 		return m(name, reason == null ? (double) numerator / ebitda : null, period, "FY", "MULTIPLE", scope, formula, reason);
 	}

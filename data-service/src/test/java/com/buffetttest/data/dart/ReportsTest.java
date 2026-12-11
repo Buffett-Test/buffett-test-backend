@@ -40,6 +40,24 @@ class ReportsTest {
 	}
 
 	@Test
+	void 첨부만_고친_정정은_본문이_없으므로_원래_보고서를_쓴다() {
+		// 삼성화재 2025 사업보고서: [첨부정정] 접수번호는 document.xml이 014(파일 없음)
+		var got = Reports.periods(List.of(
+				r("사업보고서 (2025.12)", "20260312001399"),
+				r("[첨부정정]사업보고서 (2025.12)", "20260313001226")), "20261204");
+		assertEquals("20260312001399", got.get(new Period(2025, 12)).rceptNo());
+		// [첨부추가]는 목록에서 원래 보고서를 대신해 혼자 나오고 본문도 있다(코미팜 2025 사업보고서)
+		got = Reports.periods(List.of(r("[첨부추가]사업보고서 (2025.12)", "20260318001653")), "20261204");
+		assertEquals("20260318001653", got.get(new Period(2025, 12)).rceptNo());
+		// 본문을 고친 기재정정은 그대로 최신 정정본
+		got = Reports.periods(List.of(
+				r("사업보고서 (2025.12)", "20260312001399"),
+				r("[첨부정정]사업보고서 (2025.12)", "20260313001226"),
+				r("[기재정정]사업보고서 (2025.12)", "20260320000001")), "20261204");
+		assertEquals("20260320000001", got.get(new Period(2025, 12)).rceptNo());
+	}
+
+	@Test
 	void 사업보고서가_없으면_null_12월_결산이_아니면_예외() {
 		assertNull(Reports.pick(Reports.periods(List.of(r("분기보고서 (2026.03)", "20260515000003")), "20261231")));
 		assertThrows(IllegalArgumentException.class,

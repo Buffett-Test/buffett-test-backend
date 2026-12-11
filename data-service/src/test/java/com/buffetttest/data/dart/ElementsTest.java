@@ -138,4 +138,63 @@ class ElementsTest {
 		assertEquals(1, issues.size());
 		assertEquals("20261210000001", issues.get(0).get("rceptNo"));
 	}
+
+	@Test
+	void 그_기간에_연결_재무가_없으면_별도_재무를_쓰고_issues에_남긴다() {
+		// 알지노믹스·에코프로머티 2025 사업보고서: OpenDART에 CFS가 없고(013) OFS만 있다
+		List<Map<String, Object>> issues = new java.util.ArrayList<>();
+		var ofs = List.of(Map.of("rcept_no", "20260323001381"));
+		Map<String, List<Map<String, String>>> dart = Map.of("CFS", List.of(), "OFS", ofs);
+		assertEquals(ofs, Elements.statementsOrSeparate(dart::get, "CFS", "fnlttSinglAcntAll 2025.12", issues));
+		assertEquals("SEPARATE_FALLBACK", issues.get(0).get("code"));
+		// 연결이 있으면 그대로, 원래 별도 기준이면 다시 부르지 않는다
+		var cfs = List.of(Map.of("rcept_no", "20261116001482"));
+		assertEquals(cfs, Elements.statementsOrSeparate(Map.of("CFS", cfs, "OFS", ofs)::get, "CFS", "x", issues));
+		assertEquals(List.of(), Elements.statementsOrSeparate(Map.of("OFS", List.<Map<String, String>>of())::get, "OFS", "x", issues));
+		assertEquals(1, issues.size());
+	}
+
+	@Test
+	void 투자처_이름은_한글_음역_영문약자와_주식종류_주석표시를_맞춰_비교한다() {
+		// 지주사 타법인출자현황(inv_prm)과 DART 회사명이 서로 다르게 적힌 실제 사례
+		String[][] same = {
+				{"엘지전자(주)", "LG전자"}, {" 에스케이하이닉스㈜", "SK하이닉스"}, {"씨제이씨지브이(주)", "CJ CGV"},
+				{"(주)씨제이이엔엠", "CJ ENM"}, {"(주)원익아이피에스", "원익IPS"}, {"SK바이오팜㈜", "에스케이바이오팜"},
+				{"LS일렉트릭(*1)", "엘에스일렉트릭"}, {"(주)엘지유플러스", "LG유플러스"}, {"엘지이노텍", "LG이노텍"}, {"케이티앤지", "KT&G"},
+				{"㈜대한항공 보통주 (주2)", "대한항공"}, {"롯데칠성음료 보통주 ", "롯데칠성음료"},
+				{"(주)아모레퍼시픽(보통주)", "아모레퍼시픽"}, {"(주)현대백화점(*1,4)", "현대백화점"},
+				{"오씨아이 주식회사 \n(*2)(*3)(*6)", "OCI"},
+				{"비나텍엘지", "비나텍LG"}}; // 앞에 글자 이름 하나(비)가 있어도 뒤 약자는 바꾼다
+		for (String[] p : same) {
+			var shared = new java.util.HashSet<>(Elements.keys(p[0]));
+			shared.retainAll(Elements.keys(p[1]));
+			assertFalse(shared.isEmpty(), p[0] + " " + Elements.keys(p[0]) + " / " + Elements.keys(p[1]));
+		}
+		// 글자 이름 하나만 있는 한글 회사명은 바꾸지 않는다
+		assertEquals(java.util.Set.of("이마트"), Elements.keys("(주)이마트"));
+		assertEquals(java.util.Set.of("에스원"), Elements.keys("에스원"));
+		assertEquals(java.util.Set.of("오리온"), Elements.keys("오리온"));
+		// 다른 회사끼리는 키가 겹치지 않는다
+		assertTrue(java.util.Collections.disjoint(Elements.keys("LG전자"), Elements.keys("LG화학")));
+	}
+
+	@Test
+	void 이름이_같은_회사가_여럿이면_원래_이름이_같은_쪽과_최근_거래된_쪽을_고른다() {
+		var oldPne = new Elements.Corp("원익피앤이", new Elements.Listed("131390", 1L), "20221128"); // 2022년 상장폐지
+		var pne = new Elements.Corp("원익피앤이", new Elements.Listed("217820", 2L), "20261208");
+		var digi = new Elements.Corp("디지아이", new Elements.Listed("043360", 3L), "20261208");
+		var dgi = new Elements.Corp("DGI", new Elements.Listed("099520", 4L), "20261208");
+		var noTrade = new Elements.Corp("SK", new Elements.Listed("003600", null), null);
+		var sk = new Elements.Corp("SK", new Elements.Listed("034730", 5L), "20261208");
+		for (var corps : List.of(List.of(oldPne, pne, digi, dgi, noTrade, sk), List.of(sk, noTrade, dgi, digi, pne, oldPne))) {
+			var index = Elements.index(corps);
+			assertEquals("217820", Elements.find(index::get, "(주)원익피앤이").stockCode());
+			assertEquals("043360", Elements.find(index::get, "(주)디지아이").stockCode());
+			assertEquals("099520", Elements.find(index::get, "DGI").stockCode());
+			assertEquals("034730", Elements.find(index::get, "SK㈜").stockCode());
+		}
+		// 첫 키는 바꾸지 않은 이름: 원래 이름이 같은 회사를 먼저 찾는다
+		assertEquals("디지아이", Elements.keys("(주)디지아이").iterator().next());
+		assertEquals("lg전자", Elements.keys("LG전자").iterator().next());
+	}
 }
