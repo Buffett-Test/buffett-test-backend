@@ -154,10 +154,7 @@ public class ElementsController {
 			holdings = head("E15", List.of(sLatest), "NOT_FOUND");
 		} else {
 			List<Map<String, String>> stakeRows = use.apply(periodic("otrCprInvstmntSttus", corp, p.holding()), "otrCprInvstmntSttus " + p.holding());
-			String holdingEnd = p.holding().year() + (p.holding().month() == 6 ? "0630" : "1231");
-			ensurePrices(holdingEnd);
-			Map<String, Elements.Listed> listed = listedCompanies(holdingEnd);
-			List<Map<String, Object>> items = Elements.listedHoldings(stakeRows, listed::get);
+			List<Map<String, Object>> items = listedHoldings(stakeRows, p.holding());
 			boolean empty = stakeRows.stream().allMatch(r -> Elements.num(r.get("trmend_blce_acntbk_amount")) == null);
 			holdings = head("E15", List.of(ids.get(p.holding())), empty ? "NOT_FOUND" : items.isEmpty() ? "NONE" : "PRESENT");
 			holdings.put("items", items);
@@ -195,6 +192,27 @@ public class ElementsController {
 				"availability", obj("availableBy", published.plusDays(1) + "T00:00:00+09:00", "method", "SOURCE_RECORD",
 						"recordRef", "records/dart/" + r.rceptNo()),
 				"url", "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=" + r.rceptNo());
+	}
+
+	/**
+	 * 사전 선별의 지주 판정용(결정 기록 26절): ⑮ 상장 자회사 보유 목록만 만든다. 정기보고서를 수집하지 않았거나 보유 현황 보고서가 없으면 null
+	 */
+	List<Map<String, Object>> listedHoldings(String corp, String baseDate) {
+		List<Map<String, String>> saved = jdbc.sql("SELECT rcept_no, report_nm, rcept_dt FROM dart_report WHERE corp_code = ?").param(corp)
+				.query((rs, i) -> Map.of("rcept_no", rs.getString(1), "report_nm", rs.getString(2), "rcept_dt", rs.getString(3))).list();
+		Reports.Picked p = Reports.pick(Reports.periods(saved, baseDate));
+		if (p == null || p.holding() == null) {
+			return null;
+		}
+		List<Map<String, String>> rows = Elements.beforeDeadline(rows(periodic("otrCprInvstmntSttus", corp, p.holding())), baseDate,
+				"otrCprInvstmntSttus " + p.holding(), new ArrayList<>());
+		return listedHoldings(rows, p.holding());
+	}
+
+	private List<Map<String, Object>> listedHoldings(List<Map<String, String>> stakeRows, Period holding) {
+		String holdingEnd = holding.year() + (holding.month() == 6 ? "0630" : "1231");
+		ensurePrices(holdingEnd);
+		return Elements.listedHoldings(stakeRows, listedCompanies(holdingEnd)::get);
 	}
 
 	/** 기준일 이전 KRX 상장주식수가 없으면 가까운 거래일을 받아 둔다 (최대 열흘 전까지) */
