@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.net.URI;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -21,12 +23,15 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.jdbc.support.JdbcTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
+import com.buffetttest.evaluation.EvaluationBatch.RunStatus;
+import com.buffetttest.evaluation.EvaluationBatch.SelectionEntry;
 import com.buffetttest.evaluation.EvaluationBatchStore.SmallTarget;
 import com.buffetttest.evaluation.EvaluationBatchStore.TerminalResult;
 
@@ -37,6 +42,9 @@ class EvaluationBatchStorePostgresTest {
 			OffsetDateTime.parse("2026-12-19T09:00:00+09:00"), List.of());
 
 	private static final OffsetDateTime T0 = OffsetDateTime.parse("2026-12-20T12:00:00+09:00");
+
+	private static final Map<String, Object> META = Map.of("contractVersion", 2, "batchId", "2026-W51",
+			"asOf", "2026-12-19T09:00:00+09:00", "variant", "D0", "timeMode", "STRICT");
 
 	private Flyway flyway;
 	private JdbcClient jdbc;
@@ -143,7 +151,7 @@ class EvaluationBatchStorePostgresTest {
 
 	@Test
 	void staleSelectionCannotAdvanceThePointerOrReuseAnIdWithDifferentInputs() {
-		Map<String, Object> request = Map.of("selectionId", "SEL-current");
+		Map<String, Object> request = request("SEL-current");
 		transaction.executeWithoutResult(status -> store.beginSelection(BATCH.batchId(), null, "SEL-current", request, T0));
 		store.saveSelectionJob(BATCH.batchId(), "SEL-current", "JOB-current");
 		transaction.executeWithoutResult(status -> store.beginSelection(BATCH.batchId(), null, "SEL-current", request, T0));
@@ -151,11 +159,11 @@ class EvaluationBatchStorePostgresTest {
 		assertThrows(IllegalStateException.class, () -> transaction.executeWithoutResult(
 				status -> store.beginSelection(BATCH.batchId(), null, "SEL-current", Map.of("other", true), T0)));
 		assertThrows(IllegalStateException.class, () -> transaction.executeWithoutResult(
-				status -> store.beginSelection(BATCH.batchId(), null, "SEL-outdated", Map.of(), T0)));
+				status -> store.beginSelection(BATCH.batchId(), null, "SEL-outdated", request("SEL-outdated"), T0)));
 		assertEquals(1, jdbc.sql("SELECT count(*) FROM evaluation_batch_selection").query(Integer.class).single());
 
 		transaction.executeWithoutResult(
-				status -> store.beginSelection(BATCH.batchId(), "SEL-current", "SEL-next", Map.of("selectionId", "SEL-next"), T0.plusMinutes(1)));
+				status -> store.beginSelection(BATCH.batchId(), "SEL-current", "SEL-next", request("SEL-next"), T0.plusMinutes(1)));
 
 		assertThrows(IllegalStateException.class, () -> store.requireCurrentSelection(BATCH.batchId(), "SEL-current"));
 		store.requireCurrentSelection(BATCH.batchId(), "SEL-next");
@@ -191,7 +199,7 @@ class EvaluationBatchStorePostgresTest {
 
 	@Test
 	void theCurrentSelectionCountsOnlyWhenRecordedByTheCutoffAndAReselectionAfterItDoesNotReplaceIt() {
-		Map<String, Object> request = Map.of("selectionId", "SEL-1", "entries", List.of(Map.of("companyId", "A")));
+		Map<String, Object> request = request("SEL-1");
 		begin(null, "SEL-1", request, T0);
 		assertEquals(request, jdbc.sql("SELECT request FROM evaluation_batch_selection WHERE selection_id = 'SEL-1'")
 				.query(String.class).optional().map(body -> JsonMapper.builder().build().readValue(body, Map.class)).orElseThrow());
@@ -206,7 +214,7 @@ class EvaluationBatchStorePostgresTest {
 		assertEquals("SEL-1", store.currentSelectionRecordedBy(BATCH.batchId(), CUTOFF).orElseThrow().selectionId());
 
 		// An operator reselects after the cutoff; its result is internal only.
-		begin("SEL-1", "SEL-2", Map.of("selectionId", "SEL-2"), CUTOFF.plusHours(2));
+		begin("SEL-1", "SEL-2", request("SEL-2"), CUTOFF.plusHours(2));
 		store.saveSelectionJob(BATCH.batchId(), "SEL-2", "JOB-L2");
 		store.recordSelectionResult(BATCH.batchId(), "SEL-2", completed("SEL-2", CUTOFF.plusHours(3)));
 
@@ -218,9 +226,9 @@ class EvaluationBatchStorePostgresTest {
 
 	@Test
 	void aLateResultOfASupersededSelectionIsRecordedButNeverCounts() {
-		begin(null, "SEL-1", Map.of("selectionId", "SEL-1"), T0);
+		begin(null, "SEL-1", request("SEL-1"), T0);
 		store.saveSelectionJob(BATCH.batchId(), "SEL-1", "JOB-L1");
-		begin("SEL-1", "SEL-2", Map.of("selectionId", "SEL-2"), T0.plusHours(1));
+		begin("SEL-1", "SEL-2", request("SEL-2"), T0.plusHours(1));
 		store.saveSelectionJob(BATCH.batchId(), "SEL-2", "JOB-L2");
 
 		// The earlier attempt finishes before the cutoff, after it was replaced.
@@ -235,6 +243,217 @@ class EvaluationBatchStorePostgresTest {
 		var history = store.selectionHistory(BATCH.batchId(), CUTOFF);
 		assertEquals(List.of("SEL-1", false, false, true), row(history.get(0)));
 		assertEquals(List.of("SEL-2", true, true, false), row(history.get(1)));
+	}
+
+	// B03-01: Small and Large results are stored apart, tied to the pinned snapshot, and never rewritten.
+
+	@Test
+	void smallAndLargeResultsAreStoredApartAndReferenceThePinnedSnapshots() {
+		Map<String, Object> largeResult = recordFirstSelection();
+
+		var smalls = store.smallHistory(BATCH.batchId());
+		assertEquals(Arrays.asList("A", "EV-A", "SN-A", "COMPLETED", "COMPARABLE", "VERIFIED", true), small(smalls.get(0)));
+		assertEquals(Arrays.asList("B", "EV-B", "SN-B", "FAILED", null, null, true), small(smalls.get(1)));
+		assertEquals(smallDocument("A", "EV-A", "SN-A", "COMPARABLE"), store.smallResult("EV-A").orElseThrow().result());
+		assertEquals("LLM_RESULT_LOST", store.smallResult("EV-B").orElseThrow().error().get("code"));
+
+		var entries = store.selectionEntries("SEL-1");
+		assertEquals(Arrays.asList("A", "EV-A", "SN-A", "COMPLETED", "CANDIDATE"), entry(entries.get(0)));
+		assertEquals(Arrays.asList("B", "EV-B", "SN-B", "FAILED", "FAILED"), entry(entries.get(1)));
+		assertEquals(Arrays.asList("C", null, null, "NOT_EVALUATED", "NOT_EVALUATED"), entry(entries.get(2)));
+		assertEquals("Small 실행 실패", entries.get(1).outcomeReason());
+
+		var selection = store.selectionHistory(BATCH.batchId(), CUTOFF).getFirst();
+		assertEquals(Arrays.asList("COMPLETED", "PARTIAL", "SELECTED", null),
+				Arrays.asList(selection.status(), selection.completion(), selection.batchResult(), selection.outcomeIssue()));
+		assertEquals(largeResult, store.selectionResult("SEL-1").orElseThrow().result());
+	}
+
+	@Test
+	void reevaluationAndReselectionAddRecordsAndLeaveEarlierResultsUntouched() {
+		recordFirstSelection();
+		String earlierSmall = rows("evaluation_batch_small_attempt", "evaluation_id IN ('EV-A', 'EV-B')");
+		String earlierSelection = rows("evaluation_batch_selection", "selection_id = 'SEL-1'");
+		String earlierEntries = rows("evaluation_selection_entry", "selection_id = 'SEL-1'");
+
+		// Re-evaluation of B: a new evaluationId on the snapshot pinned by the first attempt.
+		transaction.executeWithoutResult(status -> store.replaceSmallEvaluation(BATCH.batchId(), "B", "EV-B", "EV-B2"));
+		store.saveSmallJob("EV-B2", "JOB-B2");
+		Map<String, Object> documentB2 = smallDocument("B", "EV-B2", "SN-B", "COMPARABLE");
+		store.recordSmallResult("EV-B2", new TerminalResult("COMPLETED", documentB2, null, T0.plusHours(2)), null);
+		assertEquals("SN-B", transaction.execute(status -> store.pinSmall(BATCH.batchId(), "B", "SN-other", "EV-other")).snapshotId());
+		assertThrows(IllegalStateException.class, () -> store.recordSmallResult("EV-B",
+				new TerminalResult("COMPLETED", smallDocument("B", "EV-B", "SN-B", "COMPARABLE"), null, T0.plusHours(2)), null));
+
+		// Reselection: a new selectionId whose entries reference the current attempts. Normal zero candidates.
+		begin("SEL-1", "SEL-2", BATCH.selectionRequest("SEL-2", List.of(
+				new SelectionEntry("A", "EV-A", "SN-A", RunStatus.COMPLETED, smallDocument("A", "EV-A", "SN-A", "COMPARABLE"), null),
+				new SelectionEntry("B", "EV-B2", "SN-B", RunStatus.COMPLETED, documentB2, null),
+				new SelectionEntry("C", null, null, RunStatus.NOT_EVALUATED, null, null))), T0.plusHours(3));
+		store.saveSelectionJob(BATCH.batchId(), "SEL-2", "JOB-L2");
+		store.recordSelectionResult(BATCH.batchId(), "SEL-2", new TerminalResult("COMPLETED",
+				largeResult("SEL-2", "PARTIAL", "NO_CANDIDATES_AMONG_COMPARED",
+						List.of(verdict("A", "EV-A", "NOT_APPLICABLE"), verdict("B", "EV-B2", "NOT_APPLICABLE")),
+						List.of(notCompared("C", null, "NOT_EVALUATED"))), null, T0.plusHours(4)));
+		assertThrows(IllegalStateException.class, () -> store.recordSelectionResult(BATCH.batchId(), "SEL-1",
+				new TerminalResult("COMPLETED", largeResult("SEL-1", "FULL", "NO_COMPARABLE", List.of(), List.of()), null, T0)));
+
+		// A further reselection fails at the worker: kept apart from the normal zero-candidate result.
+		begin("SEL-2", "SEL-3", BATCH.selectionRequest("SEL-3", List.of(
+				new SelectionEntry("A", "EV-A", "SN-A", RunStatus.COMPLETED, smallDocument("A", "EV-A", "SN-A", "COMPARABLE"), null))),
+				T0.plusHours(5));
+		store.saveSelectionJob(BATCH.batchId(), "SEL-3", "JOB-L3");
+		store.recordSelectionResult(BATCH.batchId(), "SEL-3", failed(T0.plusHours(6)));
+
+		assertEquals(earlierSmall, rows("evaluation_batch_small_attempt", "evaluation_id IN ('EV-A', 'EV-B')"));
+		assertEquals(earlierSelection, rows("evaluation_batch_selection", "selection_id = 'SEL-1'"));
+		assertEquals(earlierEntries, rows("evaluation_selection_entry", "selection_id = 'SEL-1'"));
+
+		var smallsOfB = store.smallHistory(BATCH.batchId()).stream().filter(attempt -> "B".equals(attempt.companyId())).toList();
+		assertEquals(Arrays.asList("B", "EV-B", "SN-B", "FAILED", null, null, false), small(smallsOfB.get(0)));
+		assertEquals(Arrays.asList("B", "EV-B2", "SN-B", "COMPLETED", "COMPARABLE", "VERIFIED", true), small(smallsOfB.get(1)));
+		assertEquals(Arrays.asList("B", "EV-B", "SN-B", "FAILED", "FAILED"), entry(store.selectionEntries("SEL-1").get(1)));
+		assertEquals(Arrays.asList("B", "EV-B2", "SN-B", "COMPLETED", "NOT_APPLICABLE"), entry(store.selectionEntries("SEL-2").get(1)));
+		assertEquals(Arrays.asList("A", "EV-A", "SN-A", "COMPLETED", null), entry(store.selectionEntries("SEL-3").getFirst()));
+
+		var history = store.selectionHistory(BATCH.batchId(), CUTOFF);
+		assertEquals(Arrays.asList("SEL-1", "COMPLETED", "SELECTED", false), selection(history.get(0)));
+		assertEquals(Arrays.asList("SEL-2", "COMPLETED", "NO_CANDIDATES_AMONG_COMPARED", false), selection(history.get(1)));
+		assertEquals(Arrays.asList("SEL-3", "FAILED", null, true), selection(history.get(2)));
+	}
+
+	@Test
+	void theDatabaseRejectsRewritingOrDeletingStoredResults() {
+		recordFirstSelection();
+		String before = everyRecord();
+		List<String> statements = List.of(
+				"UPDATE evaluation_batch_small_attempt SET result = '{}'::jsonb WHERE evaluation_id = 'EV-A'",
+				"UPDATE evaluation_batch_small_attempt SET comparability_status = 'DATA_INSUFFICIENT' WHERE evaluation_id = 'EV-A'",
+				"UPDATE evaluation_batch_small_attempt SET recorded_at = now() WHERE evaluation_id = 'EV-B'",
+				"UPDATE evaluation_batch_small_attempt SET snapshot_id = 'SN-other' WHERE evaluation_id = 'EV-B'",
+				"UPDATE evaluation_batch_small_attempt SET job_id = 'JOB-other' WHERE evaluation_id = 'EV-B'",
+				"UPDATE evaluation_batch_target SET snapshot_id = 'SN-other' WHERE company_id = 'A'",
+				"UPDATE evaluation_batch SET conditions = '[]'::jsonb || '[{\"conditionId\": \"C9\"}]'::jsonb",
+				"UPDATE evaluation_batch_selection SET result = '{}'::jsonb WHERE selection_id = 'SEL-1'",
+				"UPDATE evaluation_batch_selection SET batch_result = 'NO_COMPARABLE' WHERE selection_id = 'SEL-1'",
+				"UPDATE evaluation_batch_selection SET request = '{}'::jsonb WHERE selection_id = 'SEL-1'",
+				"UPDATE evaluation_selection_entry SET outcome = 'NOT_APPLICABLE' WHERE company_id = 'A'",
+				"UPDATE evaluation_selection_entry SET evaluation_id = NULL, snapshot_id = NULL WHERE company_id = 'B'",
+				"DELETE FROM evaluation_batch_small_attempt WHERE evaluation_id = 'EV-B'",
+				"DELETE FROM evaluation_batch_target WHERE company_id = 'B'",
+				"DELETE FROM evaluation_batch_selection WHERE selection_id = 'SEL-1'",
+				"DELETE FROM evaluation_selection_entry",
+				"TRUNCATE evaluation_selection_entry",
+				// An entry cannot reference another company's Small attempt.
+				"""
+				INSERT INTO evaluation_selection_entry (batch_id, selection_id, position, company_id, evaluation_id,
+				                                        snapshot_id, run_status) VALUES ('2026-W51', 'SEL-1', 9, 'D', 'EV-A', 'SN-A', 'COMPLETED')
+				""");
+		for (String statement : statements) {
+			assertThrows(DataAccessException.class, () -> jdbc.sql(statement).update(), statement);
+		}
+		// A selection whose entry names a snapshot other than the one pinned to that Small attempt is not stored.
+		assertThrows(DataAccessException.class, () -> begin("SEL-1", "SEL-wrong-snapshot", BATCH.selectionRequest(
+				"SEL-wrong-snapshot", List.of(new SelectionEntry("A", "EV-A", "SN-B", RunStatus.COMPLETED, null, "fixture"))),
+				T0.plusHours(2)));
+		assertEquals(before, everyRecord());
+		store.requireCurrentSelection(BATCH.batchId(), "SEL-1");
+	}
+
+	@Test
+	void aLargeResultThatDoesNotMatchItsEntriesIsKeptWithoutCompanyOutcomes() {
+		pinAcknowledged("A", "SN-A", "EV-A", "JOB-A");
+		Map<String, Object> documentA = smallDocument("A", "EV-A", "SN-A", "COMPARABLE");
+		store.recordSmallResult("EV-A", new TerminalResult("COMPLETED", documentA, null, T0), null);
+		begin(null, "SEL-1", BATCH.selectionRequest("SEL-1", List.of(
+				new SelectionEntry("A", "EV-A", "SN-A", RunStatus.COMPLETED, documentA, null),
+				new SelectionEntry("C", null, null, RunStatus.NOT_EVALUATED, null, null))), T0);
+		store.saveSelectionJob(BATCH.batchId(), "SEL-1", "JOB-L1");
+
+		Map<String, Object> mismatched = largeResult("SEL-1", "FULL", "SELECTED",
+				List.of(verdict("A", "EV-unknown", "CANDIDATE")), List.of(notCompared("C", null, "NOT_EVALUATED")));
+		store.recordSelectionResult(BATCH.batchId(), "SEL-1", new TerminalResult("COMPLETED", mismatched, null, T0));
+
+		var selection = store.selectionHistory(BATCH.batchId(), CUTOFF).getFirst();
+		assertEquals(List.of("FULL", "SELECTED"), List.of(selection.completion(), selection.batchResult()));
+		assertEquals("기업 A의 평가 ID가 선정 요청과 다름", selection.outcomeIssue());
+		assertTrue(store.selectionEntries("SEL-1").stream().allMatch(entry -> entry.outcome() == null));
+		assertEquals(mismatched, store.selectionResult("SEL-1").orElseThrow().result());
+	}
+
+	/** A and B pinned and acknowledged; A completed, B failed, C has no snapshot; SEL-1 recorded with A as candidate. */
+	private Map<String, Object> recordFirstSelection() {
+		pinAcknowledged("A", "SN-A", "EV-A", "JOB-A");
+		pinAcknowledged("B", "SN-B", "EV-B", "JOB-B");
+		Map<String, Object> documentA = smallDocument("A", "EV-A", "SN-A", "COMPARABLE");
+		store.recordSmallResult("EV-A", new TerminalResult("COMPLETED", documentA, null, T0), null);
+		store.recordSmallResult("EV-B", failed(T0), null);
+		begin(null, "SEL-1", BATCH.selectionRequest("SEL-1", List.of(
+				new SelectionEntry("A", "EV-A", "SN-A", RunStatus.COMPLETED, documentA, null),
+				new SelectionEntry("B", "EV-B", "SN-B", RunStatus.FAILED, null, null),
+				new SelectionEntry("C", null, null, RunStatus.NOT_EVALUATED, null, null))), T0.plusMinutes(30));
+		store.saveSelectionJob(BATCH.batchId(), "SEL-1", "JOB-L1");
+		Map<String, Object> result = largeResult("SEL-1", "PARTIAL", "SELECTED", List.of(verdict("A", "EV-A", "CANDIDATE")),
+				List.of(notCompared("B", null, "FAILED"), notCompared("C", null, "NOT_EVALUATED")));
+		store.recordSelectionResult(BATCH.batchId(), "SEL-1", new TerminalResult("COMPLETED", result, null, T0.plusHours(1)));
+		return result;
+	}
+
+	private void pinAcknowledged(String companyId, String snapshotId, String evaluationId, String jobId) {
+		transaction.executeWithoutResult(status -> store.pinSmall(BATCH.batchId(), companyId, snapshotId, evaluationId));
+		store.saveSmallJob(evaluationId, jobId);
+	}
+
+	private String rows(String table, String where) {
+		return jdbc.sql("SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text) FROM " + table + " t WHERE " + where)
+				.query(String.class).single();
+	}
+
+	private String everyRecord() {
+		return String.join("\n", rows("evaluation_batch", "true"), rows("evaluation_batch_target", "true"),
+				rows("evaluation_batch_small_attempt", "true"), rows("evaluation_batch_selection", "true"),
+				rows("evaluation_selection_entry", "true"));
+	}
+
+	private static Map<String, Object> request(String selectionId) {
+		return BATCH.selectionRequest(selectionId, List.of(new SelectionEntry("A", null, null, RunStatus.NOT_EVALUATED, null, null)));
+	}
+
+	private static Map<String, Object> smallDocument(String companyId, String evaluationId, String snapshotId, String comparability) {
+		return Map.of("meta", META, "companyId", companyId, "evaluationId", evaluationId, "snapshotId", snapshotId,
+				"comparability", Map.of("status", comparability, "timeStatus", "VERIFIED", "reason", "fixture"));
+	}
+
+	private static Map<String, Object> largeResult(String selectionId, String completion, String batchResult,
+			List<Map<String, Object>> verdicts, List<Map<String, Object>> notCompared) {
+		return Map.of("meta", META, "selectionId", selectionId, "completion", completion, "batchResult", batchResult,
+				"verdicts", verdicts, "notCompared", notCompared, "candidates", List.of());
+	}
+
+	private static Map<String, Object> verdict(String companyId, String evaluationId, String verdict) {
+		return Map.of("companyId", companyId, "evaluationId", evaluationId, "verdict", verdict, "reason", "fixture");
+	}
+
+	private static Map<String, Object> notCompared(String companyId, String evaluationId, String status) {
+		Map<String, Object> row = new LinkedHashMap<>();
+		row.put("companyId", companyId);
+		row.put("evaluationId", evaluationId);
+		row.put("status", status);
+		row.put("reason", "FAILED".equals(status) ? "Small 실행 실패" : "fixture");
+		return row;
+	}
+
+	private static List<Object> small(EvaluationBatchStore.SmallAttempt attempt) {
+		return Arrays.asList(attempt.companyId(), attempt.evaluationId(), attempt.snapshotId(), attempt.status(),
+				attempt.comparabilityStatus(), attempt.timeStatus(), attempt.current());
+	}
+
+	private static List<Object> entry(EvaluationBatchStore.SelectionEntryRecord entry) {
+		return Arrays.asList(entry.companyId(), entry.evaluationId(), entry.snapshotId(), entry.runStatus(), entry.outcome());
+	}
+
+	private static List<Object> selection(EvaluationBatchStore.SelectionAttempt attempt) {
+		return Arrays.asList(attempt.selectionId(), attempt.status(), attempt.batchResult(), attempt.current());
 	}
 
 	private void begin(String expected, String selectionId, Map<String, Object> request, OffsetDateTime at) {

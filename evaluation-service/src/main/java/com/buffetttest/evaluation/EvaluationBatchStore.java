@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
@@ -17,6 +18,10 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Repository
 class EvaluationBatchStore {
+
+	private static final Set<String> COMPARABILITY = Set.of("COMPARABLE", "DATA_INSUFFICIENT", "JUDGMENT_DEFERRED",
+			"MINIMUM_CONDITION_FAILED");
+	private static final Set<String> TIME_STATUS = Set.of("VERIFIED", "UNVERIFIED", "CONTAMINATED");
 
 	private final JdbcClient jdbc;
 	private final JsonMapper json;
@@ -162,10 +167,12 @@ class EvaluationBatchStore {
 		insertSmallAttempt(batchId, companyId, newEvaluationId);
 	}
 
+	/** Every attempt of a company carries the snapshot pinned to the batch target by its first submission. */
 	private void insertSmallAttempt(String batchId, String companyId, String evaluationId) {
 		jdbc.sql("""
-				INSERT INTO evaluation_batch_small_attempt (batch_id, company_id, evaluation_id)
-				VALUES (:batch, :company, :evaluation)
+				INSERT INTO evaluation_batch_small_attempt (batch_id, company_id, evaluation_id, snapshot_id)
+				SELECT batch_id, company_id, :evaluation, snapshot_id FROM evaluation_batch_target
+				WHERE batch_id = :batch AND company_id = :company
 				""").param("batch", batchId).param("company", companyId).param("evaluation", evaluationId).update();
 	}
 
@@ -192,6 +199,7 @@ class EvaluationBatchStore {
 			}
 			return;
 		}
+		insertSelectionEntries(batchId, newSelectionId, request);
 		int advanced = jdbc.sql("""
 				UPDATE evaluation_batch SET current_selection_id = :selection
 				WHERE batch_id = :batch AND current_selection_id IS NOT DISTINCT FROM :expected
@@ -200,6 +208,36 @@ class EvaluationBatchStore {
 		if (advanced != 1) {
 			throw new IllegalStateException("The expected selection is no longer current");
 		}
+	}
+
+	/**
+	 * One row per Large entry, in request order, referencing the exact Small attempt and snapshot it was built from.
+	 * The database rejects a reference to an attempt or snapshot the batch does not hold.
+	 */
+	private void insertSelectionEntries(String batchId, String selectionId, Map<String, Object> request) {
+		if (!(request.get("entries") instanceof List<?> entries) || entries.isEmpty()) {
+			throw new IllegalArgumentException("The selection request has no entries");
+		}
+		int position = 0;
+		for (Object item : entries) {
+			if (!(item instanceof Map<?, ?> entry)) {
+				throw new IllegalArgumentException("A selection entry is not an object");
+			}
+			jdbc.sql("""
+					INSERT INTO evaluation_selection_entry (batch_id, selection_id, position, company_id, evaluation_id,
+					                                        snapshot_id, run_status, review_reason)
+					VALUES (:batch, :selection, :position, :company, :evaluation, :snapshot, :runStatus, :reason)
+					""").param("batch", batchId).param("selection", selectionId).param("position", position++)
+					.param("company", text(entry.get("companyId")), Types.VARCHAR)
+					.param("evaluation", text(entry.get("expectedEvaluationId")), Types.VARCHAR)
+					.param("snapshot", text(entry.get("expectedSnapshotId")), Types.VARCHAR)
+					.param("runStatus", text(entry.get("runStatus")), Types.VARCHAR)
+					.param("reason", text(entry.get("reviewReason")), Types.VARCHAR).update();
+		}
+	}
+
+	private static String text(Object value) {
+		return value instanceof String text ? text : null;
 	}
 
 	void requireCurrentSelection(String batchId, String selectionId) {
@@ -273,14 +311,21 @@ class EvaluationBatchStore {
 	public void recordSmallResult(String evaluationId, TerminalResult terminal, String reviewReason) {
 		String result = terminal.result() == null ? null : json.writeValueAsString(terminal.result());
 		String error = terminal.error() == null ? null : json.writeValueAsString(terminal.error());
+		// The provisional comparability the worker reported, kept apart from the final Large outcome.
+		Object comparability = terminal.result() == null ? null : terminal.result().get("comparability");
+		Map<?, ?> reported = comparability instanceof Map<?, ?> map ? map : Map.of();
 		int updated = jdbc.sql("""
 				UPDATE evaluation_batch_small_attempt
 				SET status = :status, result = CAST(:result AS jsonb), error = CAST(:error AS jsonb),
-				    review_reason = :reason, recorded_at = :recordedAt
+				    review_reason = :reason, recorded_at = :recordedAt,
+				    comparability_status = :comparability, time_status = :timeStatus
 				WHERE evaluation_id = :evaluation AND job_id IS NOT NULL AND status IS NULL
 				""").param("evaluation", evaluationId).param("status", terminal.status())
 				.param("result", result, Types.VARCHAR).param("error", error, Types.VARCHAR)
-				.param("reason", reviewReason, Types.VARCHAR).param("recordedAt", terminal.recordedAt()).update();
+				.param("reason", reviewReason, Types.VARCHAR).param("recordedAt", terminal.recordedAt())
+				.param("comparability", SelectionOutcomes.enumValue(reported.get("status"), COMPARABILITY), Types.VARCHAR)
+				.param("timeStatus", SelectionOutcomes.enumValue(reported.get("timeStatus"), TIME_STATUS), Types.VARCHAR)
+				.update();
 		if (updated == 1) {
 			return;
 		}
@@ -297,19 +342,36 @@ class EvaluationBatchStore {
 		}
 	}
 
-	/** Records the terminal state of a selection attempt once, whether or not it is still current. */
+	/**
+	 * Records the terminal state of a selection attempt once, whether or not it is still current. A completed result
+	 * also stores its batch-level outcome and the final outcome of each entry (see {@link SelectionOutcomes}).
+	 */
 	@Transactional
 	public void recordSelectionResult(String batchId, String selectionId, TerminalResult terminal) {
 		String result = terminal.result() == null ? null : json.writeValueAsString(terminal.result());
 		String error = terminal.error() == null ? null : json.writeValueAsString(terminal.error());
+		SelectionOutcomes.Split split = terminal.result() == null ? null
+				: SelectionOutcomes.split(terminal.result(), selectionEntries(selectionId).stream()
+						.map(entry -> new SelectionOutcomes.Entry(entry.companyId(), entry.evaluationId())).toList());
 		int updated = jdbc.sql("""
 				UPDATE evaluation_batch_selection
-				SET status = :status, result = CAST(:result AS jsonb), error = CAST(:error AS jsonb), recorded_at = :recordedAt
+				SET status = :status, result = CAST(:result AS jsonb), error = CAST(:error AS jsonb), recorded_at = :recordedAt,
+				    completion = :completion, batch_result = :batchResult, outcome_issue = :issue
 				WHERE batch_id = :batch AND selection_id = :selection AND job_id IS NOT NULL AND status IS NULL
 				""").param("batch", batchId).param("selection", selectionId).param("status", terminal.status())
 				.param("result", result, Types.VARCHAR).param("error", error, Types.VARCHAR)
-				.param("recordedAt", terminal.recordedAt()).update();
+				.param("recordedAt", terminal.recordedAt())
+				.param("completion", split == null ? null : split.completion(), Types.VARCHAR)
+				.param("batchResult", split == null ? null : split.batchResult(), Types.VARCHAR)
+				.param("issue", split == null ? null : split.issue(), Types.VARCHAR).update();
 		if (updated == 1) {
+			if (split != null) {
+				split.outcomes().forEach((companyId, outcome) -> jdbc.sql("""
+						UPDATE evaluation_selection_entry SET outcome = :outcome, outcome_reason = :reason
+						WHERE selection_id = :selection AND company_id = :company AND outcome IS NULL
+						""").param("selection", selectionId).param("company", companyId).param("outcome", outcome.outcome())
+						.param("reason", outcome.reason(), Types.VARCHAR).update());
+			}
 			return;
 		}
 		boolean same = jdbc.sql("""
@@ -344,10 +406,51 @@ class EvaluationBatchStore {
 				.optional();
 	}
 
+	/** The entries of one selection attempt in request order, with the final outcome once its result is recorded. */
+	List<SelectionEntryRecord> selectionEntries(String selectionId) {
+		return jdbc.sql("""
+				SELECT company_id, evaluation_id, snapshot_id, run_status, review_reason, outcome, outcome_reason
+				FROM evaluation_selection_entry WHERE selection_id = :selection ORDER BY position
+				""").param("selection", selectionId)
+				.query((rs, row) -> new SelectionEntryRecord(rs.getString("company_id"), rs.getString("evaluation_id"),
+						rs.getString("snapshot_id"), rs.getString("run_status"), rs.getString("review_reason"),
+						rs.getString("outcome"), rs.getString("outcome_reason")))
+				.list();
+	}
+
+	/** The stored Small document or worker error of one attempt, current or superseded. */
+	Optional<TerminalResult> smallResult(String evaluationId) {
+		return jdbc.sql("""
+				SELECT status, result, error, recorded_at FROM evaluation_batch_small_attempt
+				WHERE evaluation_id = :evaluation AND status IS NOT NULL
+				""").param("evaluation", evaluationId)
+				.query((rs, row) -> terminal(rs.getString("status"), rs.getString("result"), rs.getString("error"),
+						rs.getObject("recorded_at", OffsetDateTime.class)))
+				.optional();
+	}
+
+	/** The stored Large result or worker error of one selection attempt, current or superseded. */
+	Optional<TerminalResult> selectionResult(String selectionId) {
+		return jdbc.sql("""
+				SELECT status, result, error, recorded_at FROM evaluation_batch_selection
+				WHERE selection_id = :selection AND status IS NOT NULL
+				""").param("selection", selectionId)
+				.query((rs, row) -> terminal(rs.getString("status"), rs.getString("result"), rs.getString("error"),
+						rs.getObject("recorded_at", OffsetDateTime.class)))
+				.optional();
+	}
+
+	private TerminalResult terminal(String status, String result, String error, OffsetDateTime recordedAt) {
+		TypeReference<Map<String, Object>> type = new TypeReference<>() {};
+		return new TerminalResult(status, result == null ? null : json.readValue(result, type),
+				error == null ? null : json.readValue(error, type), recordedAt);
+	}
+
 	/** Every selection attempt of the batch with its place relative to the cutoff, oldest first. */
 	List<SelectionAttempt> selectionHistory(String batchId, OffsetDateTime cutoff) {
 		return jdbc.sql("""
 				SELECT selection.selection_id, selection.job_id, selection.began_at, selection.status,
+				       selection.completion, selection.batch_result, selection.outcome_issue,
 				       selection.recorded_at, selection.selection_id = batch.current_selection_id AS current,
 				       selection.selection_id = (SELECT selection_id FROM evaluation_batch_selection
 				                                 WHERE batch_id = :batch AND began_at <= :cutoff
@@ -361,14 +464,16 @@ class EvaluationBatchStore {
 					return new SelectionAttempt(rs.getString("selection_id"), rs.getString("job_id"),
 							rs.getObject("began_at", OffsetDateTime.class), rs.getString("status"), recordedAt,
 							rs.getBoolean("current"), rs.getBoolean("current_at_cutoff"),
-							recordedAt != null && !recordedAt.isAfter(cutoff));
+							recordedAt != null && !recordedAt.isAfter(cutoff), rs.getString("completion"),
+							rs.getString("batch_result"), rs.getString("outcome_issue"));
 				}).list();
 	}
 
 	/** Every Small attempt of the batch, superseded ones included, oldest company/attempt first. */
 	List<SmallAttempt> smallHistory(String batchId) {
 		return jdbc.sql("""
-				SELECT attempt.company_id, attempt.evaluation_id, attempt.job_id, attempt.status, attempt.review_reason,
+				SELECT attempt.company_id, attempt.evaluation_id, attempt.snapshot_id, attempt.job_id, attempt.status,
+				       attempt.comparability_status, attempt.time_status, attempt.review_reason,
 				       attempt.recorded_at, attempt.evaluation_id = target.evaluation_id AS current
 				FROM evaluation_batch_small_attempt attempt
 				JOIN evaluation_batch_target target
@@ -377,7 +482,8 @@ class EvaluationBatchStore {
 				""").param("batch", batchId)
 				.query((rs, row) -> new SmallAttempt(rs.getString("company_id"), rs.getString("evaluation_id"),
 						rs.getString("job_id"), rs.getString("status"), rs.getString("review_reason"),
-						rs.getObject("recorded_at", OffsetDateTime.class), rs.getBoolean("current")))
+						rs.getObject("recorded_at", OffsetDateTime.class), rs.getBoolean("current"),
+						rs.getString("snapshot_id"), rs.getString("comparability_status"), rs.getString("time_status")))
 				.list();
 	}
 
@@ -396,11 +502,17 @@ class EvaluationBatchStore {
 
 	record RecordedSelection(String selectionId, Map<String, Object> result, OffsetDateTime recordedAt) {}
 
+	/** Completion and batch result are as the worker reported them; the issue says why entries have no outcome. */
 	record SelectionAttempt(String selectionId, String jobId, OffsetDateTime beganAt, String status,
-			OffsetDateTime recordedAt, boolean current, boolean currentAtCutoff, boolean recordedByCutoff) {}
+			OffsetDateTime recordedAt, boolean current, boolean currentAtCutoff, boolean recordedByCutoff,
+			String completion, String batchResult, String outcomeIssue) {}
 
+	/** Comparability and time status are the provisional Small assessment, not the final Large outcome. */
 	record SmallAttempt(String companyId, String evaluationId, String jobId, String status, String reviewReason,
-			OffsetDateTime recordedAt, boolean current) {}
+			OffsetDateTime recordedAt, boolean current, String snapshotId, String comparabilityStatus, String timeStatus) {}
+
+	record SelectionEntryRecord(String companyId, String evaluationId, String snapshotId, String runStatus,
+			String reviewReason, String outcome, String outcomeReason) {}
 
 	private record SelectionJob(String jobId) {}
 }
