@@ -6,8 +6,9 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * DART 기업개황의 업종코드(KSIC)로 정하는 중분류와 기업 유형(결정 기록 26절, 6개 유형).
- * 업종코드만으로 정하는 부분은 companyType, 재무·지분이 필요한 지주·적자 성장은 사전 선별에서 refine으로 정한다.
+ * DART 기업개황의 업종코드(KSIC)로 정하는 중분류와 기업 유형(결정 기록 26절, 5개 유형).
+ * 업종코드만으로 정하는 부분은 companyType, 상장 지분이 필요한 지주는 사전 선별에서 refine으로 정한다.
+ * 적자 여부는 유형이 아니라 사전 선별 조건에서 다룬다.
  * ponytail: 대표 업종 하나만 본다. 삼성전자(264)처럼 반도체 비중이 커도 대표 업종이 다르면 GENERAL. A06 라벨로 바꿀 때 해결
  */
 final class Industry {
@@ -20,9 +21,6 @@ final class Industry {
 
 	/** 증권이 주력인 금융지주: 업종코드(64992)로는 은행 지주와 구분되지 않아 종목코드로 둔다. 한국금융지주(한국투자증권) */
 	private static final Set<String> CAPITAL_MARKETS_HOLDINGS = Set.of("071050");
-
-	/** 적자 성장 업종: 제약(21)·연구개발(70)·의료기기(27) */
-	private static final Set<String> PRE_PROFIT_DIVISIONS = Set.of("21", "70", "27");
 
 	private Industry() {}
 
@@ -54,10 +52,10 @@ final class Industry {
 	}
 
 	/**
-	 * 재무·지분까지 본 최종 유형. 우선순위는 금융 → 지주 → 적자 성장 → 사이클·일반.
-	 * stakeRatio: 상장 자회사 지분 시가 ÷ 시가총액(지주 성격 회사만, 없으면 null). operatingIncome: 최근 4분기 영업이익
+	 * 상장 지분까지 본 최종 유형. 우선순위는 금융 → 지주 → 사이클·일반.
+	 * stakeRatio: 상장 자회사 지분 시가 ÷ 시가총액(지주 성격 회사만, 없으면 null)
 	 */
-	static String refine(String type, String code, String name, Double stakeRatio, Long operatingIncome) {
+	static String refine(String type, String code, String name, Double stakeRatio) {
 		if (type == null) {
 			return null;
 		}
@@ -65,13 +63,7 @@ final class Industry {
 		if (financial && !code.equals("649")) {
 			return type;
 		}
-		if (holdingLike(code, name) && stakeRatio != null && stakeRatio >= 0.5) {
-			return "HOLDING";
-		}
-		if (financial || type.equals("HOLDING")) {
-			return type;
-		}
-		return operatingIncome != null && operatingIncome < 0 && PRE_PROFIT_DIVISIONS.contains(division(code)) ? "PRE_PROFIT" : type;
+		return holdingLike(code, name) && stakeRatio != null && stakeRatio >= 0.5 ? "HOLDING" : type;
 	}
 
 	/** 기업개황(company.json)을 캐시로 읽어 industryCode·industryDivision·companyType */

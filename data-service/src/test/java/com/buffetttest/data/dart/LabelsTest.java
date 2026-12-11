@@ -133,7 +133,6 @@ class LabelsTest {
 		assertEquals("HOLDING", Labels.companyType("HOLDING", semis));
 		assertEquals("BANK_INSURANCE", Labels.companyType("BANK_INSURANCE", semis));
 		assertEquals("CAPITAL_MARKETS", Labels.companyType("CAPITAL_MARKETS", semis));
-		assertEquals("PRE_PROFIT", Labels.companyType("PRE_PROFIT", semis));
 		assertEquals("GENERAL", Labels.companyType("GENERAL", List.of()));
 		// 1위가 기타면 라벨로 판단할 근거가 없으므로 DART 유형 그대로
 		assertEquals("CYCLICAL", Labels.companyType("CYCLICAL", List.of(Map.of("label", "기타"), Map.of("label", "제약"))));

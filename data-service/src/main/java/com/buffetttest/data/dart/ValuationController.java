@@ -80,7 +80,7 @@ public class ValuationController {
 				@SuppressWarnings("unchecked")
 				Map<String, Object> val = (Map<String, Object>) sections.get("valuation");
 				Map<String, Object> row = obj("companyId", c.get("stockCode"), "name", c.get("name"), "market", c.get("market"));
-				// 업종코드·기업 유형(결정 기록 26절): 업종코드 규칙 → 승인된 A06 라벨로 일반·사이클 보정(25절) → 상장 지분·영업손실로 지주·적자 성장.
+				// 업종코드·기업 유형(결정 기록 26절): 업종코드 규칙 → 승인된 A06 라벨로 일반·사이클 보정(25절) → 상장 지분으로 지주.
 				// 스냅샷에는 넣지 않는다
 				String corp = jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?").param(c.get("stockCode")).query(String.class).single();
 				row.putAll(Industry.of(dart, corp));
@@ -95,7 +95,7 @@ public class ValuationController {
 				Double stakeRatio = code != null && Industry.holdingLike(code, c.get("name"))
 						? stakeRatio(elements.listedHoldings(corp, asOf.atZoneSameInstant(KST).toLocalDate().minusDays(1).format(YMD)), priceDate, (Long) val.get("marketCap"))
 						: null;
-				row.put("companyType", Industry.refine(type, code, c.get("name"), stakeRatio, operatingIncome(val.get("screeningMetrics"))));
+				row.put("companyType", Industry.refine(type, code, c.get("name"), stakeRatio));
 				// 거래정지 판정은 최근 5거래일만 있으면 된다. 5년 구간이 비어 priceHistory가 NOT_FOUND여도 준다(결정 기록 22절)
 				Long zeroVolumeDays5 = PriceHistory.zeroVolumeDays5(krx.history(c.get("stockCode"), trade.minusDays(30), priceDate), priceDate,
 						krx::missingDays);
@@ -259,12 +259,6 @@ public class ValuationController {
 			}
 		}
 		return (double) value / marketCap;
-	}
-
-	@SuppressWarnings("unchecked")
-	private static Long operatingIncome(Object screeningMetrics) {
-		return ((List<Map<String, Object>>) screeningMetrics).stream().filter(m -> "OPERATING_INCOME".equals(m.get("name")))
-				.map(m -> m.get("value") instanceof Number n ? n.longValue() : null).filter(java.util.Objects::nonNull).findFirst().orElse(null);
 	}
 
 	/** priceDate(거래일, tradingDay로 받아 둔 날) 종가·거래량·상장주식수와 시가총액(같은 회사 보통주·우선주 합) */

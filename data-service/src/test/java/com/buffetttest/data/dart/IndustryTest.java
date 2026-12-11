@@ -52,7 +52,7 @@ class IndustryTest {
 		assertEquals("26", Industry.division("264"));
 		assertNull(Industry.division(""));
 		assertNull(Industry.companyType(null, "x", "1"));
-		assertNull(Industry.refine(null, null, "x", 2.0, -1L));
+		assertNull(Industry.refine(null, null, "x", 2.0));
 	}
 
 	@Test
@@ -67,29 +67,17 @@ class IndustryTest {
 
 	@Test
 	void 지주_성격_회사는_상장_지분_시가가_시총의_50퍼센트_이상이면_HOLDING() {
-		assertEquals("HOLDING", Industry.refine("CAPITAL_MARKETS", "649", "(주)효성", 1.33, 100L));
-		assertEquals("HOLDING", Industry.refine("CYCLICAL", "2411", "POSCO홀딩스(주)", 0.87, 100L));
-		assertEquals("HOLDING", Industry.refine("GENERAL", "20423", "아모레퍼시픽홀딩스", 0.5, 100L));
-		assertEquals("CAPITAL_MARKETS", Industry.refine("CAPITAL_MARKETS", "649", "x", 0.49, 100L));
-		assertEquals("CYCLICAL", Industry.refine("CYCLICAL", "241", "세아베스틸지주(주)", null, 100L)); // 자회사 비상장
+		assertEquals("HOLDING", Industry.refine("CAPITAL_MARKETS", "649", "(주)효성", 1.33));
+		assertEquals("HOLDING", Industry.refine("CYCLICAL", "2411", "POSCO홀딩스(주)", 0.87));
+		assertEquals("HOLDING", Industry.refine("GENERAL", "20423", "아모레퍼시픽홀딩스", 0.5));
+		assertEquals("CAPITAL_MARKETS", Industry.refine("CAPITAL_MARKETS", "649", "x", 0.49));
+		assertEquals("CYCLICAL", Industry.refine("CYCLICAL", "241", "세아베스틸지주(주)", null)); // 자회사 비상장
 	}
 
 	@Test
 	void 사업회사와_금융지주는_지분이_커도_HOLDING이_아니다() {
-		assertEquals("CYCLICAL", Industry.refine("CYCLICAL", "20", "LG화학", 3.55, 100L));
-		assertEquals("BANK_INSURANCE", Industry.refine("BANK_INSURANCE", "64992", "(주)KB금융지주", 2.0, 100L));
-		assertEquals("CAPITAL_MARKETS", Industry.refine("CAPITAL_MARKETS", "64992", "한국금융지주(주)", 2.0, 100L));
-	}
-
-	@Test
-	void 제약_연구개발_의료기기는_최근_4분기_영업손실이면_PRE_PROFIT() {
-		assertEquals("PRE_PROFIT", Industry.refine("GENERAL", "21102", "x", null, -1L));
-		assertEquals("PRE_PROFIT", Industry.refine("GENERAL", "70113", "x", null, -1L));
-		assertEquals("PRE_PROFIT", Industry.refine("GENERAL", "27112", "x", null, -1L));
-		assertEquals("GENERAL", Industry.refine("GENERAL", "21102", "x", null, 0L));
-		assertEquals("GENERAL", Industry.refine("GENERAL", "21102", "x", null, null));
-		assertEquals("GENERAL", Industry.refine("GENERAL", "26", "x", null, -1L));
-		assertEquals("CYCLICAL", Industry.refine("CYCLICAL", "20", "x", null, -1L));
-		assertEquals("HOLDING", Industry.refine("HOLDING", "70", "x", null, -1L));
+		assertEquals("CYCLICAL", Industry.refine("CYCLICAL", "20", "LG화학", 3.55));
+		assertEquals("BANK_INSURANCE", Industry.refine("BANK_INSURANCE", "64992", "(주)KB금융지주", 2.0));
+		assertEquals("CAPITAL_MARKETS", Industry.refine("CAPITAL_MARKETS", "64992", "한국금융지주(주)", 2.0));
 	}
 }
