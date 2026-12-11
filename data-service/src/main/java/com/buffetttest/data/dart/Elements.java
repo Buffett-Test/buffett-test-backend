@@ -65,6 +65,24 @@ final class Elements {
 		return List.of();
 	}
 
+	/**
+	 * 연결(CFS) 기준인데 그 기간 OpenDART에 연결 재무가 없으면 별도(OFS)를 쓰고 SEPARATE_FALLBACK을 남긴다.
+	 * 예: 2025년에는 종속회사가 없다가 2026년에 생긴 회사(알지노믹스·에코프로머티)
+	 */
+	static List<Map<String, String>> statementsOrSeparate(java.util.function.Function<String, List<Map<String, String>>> fetch, String fs,
+			String label, List<Map<String, Object>> issues) {
+		List<Map<String, String>> rows = fetch.apply(fs);
+		if (!rows.isEmpty() || !fs.equals("CFS")) {
+			return rows;
+		}
+		rows = fetch.apply("OFS");
+		if (!rows.isEmpty()) {
+			issues.add(obj("code", "SEPARATE_FALLBACK", "data", label, "rceptNo", rows.getFirst().get("rcept_no"),
+					"message", "이 기간은 OpenDART에 연결 재무가 없어 별도 재무를 씀. 연결 기간과 섞여 비교가 어긋날 수 있음"));
+		}
+		return rows;
+	}
+
 	static Map<String, Object> head(String evidenceId, List<String> sourceIds, String presence) {
 		return obj("evidenceId", evidenceId, "sourceIds", sourceIds, "presence", presence);
 	}
@@ -321,8 +339,58 @@ final class Elements {
 	// ── ⑮ 상장 보유지분 ───────────────────────────────────
 
 	/** 회사명 비교용: 괄호 표기·㈜·주식회사·공백 제거, 소문자 */
-	static String norm(String name) {
-		return name.replaceAll("\\(\\*\\d*\\)|\\(주\\d*\\)|\\*\\d*\\)?|\\([^()]*상장\\)|㈜|주식회사|\\s", "").toLowerCase();
+	/**
+	 * 회사명 비교 키들. 주석 표시((*1,4)), 주식 종류(보통주), 법인 표기를 지우고, 한글로 적은 영문 약자(엘지·에스케이·씨제이)를
+	 * 영문으로 바꾼다. 약자가 어디서 끝나는지 모르므로(엘지유플러스 = LG유플러스, 씨제이이엔엠 = CJ ENM) 끊는 위치마다 키를 만든다.
+	 * DART 회사명과 타법인출자현황의 투자처 이름에 똑같이 쓰고, 키가 하나라도 겹치면 같은 회사
+	 */
+	static java.util.Set<String> keys(String name) {
+		String s = name.replaceAll("\\(\\*[\\d,]*\\)|\\(주\\d*\\)|\\*\\d*\\)?|\\([^()]*상장\\)|\\(?보통주\\)?|㈜|주식회사|\\s", "");
+		java.util.Set<String> out = new java.util.LinkedHashSet<>();
+		out.add(s); // 첫 키는 바꾸지 않은 이름(디지아이가 DGI보다 디지아이에 먼저 맞도록)
+		latin(s, 0, "", out);
+		return out.stream().map(String::toLowerCase).collect(java.util.stream.Collectors.toCollection(java.util.LinkedHashSet::new));
+	}
+
+	/** 긴 이름부터. 앤은 &(케이티앤지 = KT&G) */
+	private static final String[][] LETTERS = {{"더블유", "w"}, {"에이치", "h"}, {"에이", "a"}, {"에프", "f"}, {"에스", "s"},
+			{"엑스", "x"}, {"브이", "v"}, {"아이", "i"}, {"제이", "j"}, {"케이", "k"}, {"제트", "z"}, {"와이", "y"}, {"비", "b"},
+			{"씨", "c"}, {"디", "d"}, {"이", "e"}, {"지", "g"}, {"엘", "l"}, {"엠", "m"}, {"엔", "n"}, {"오", "o"}, {"피", "p"},
+			{"큐", "q"}, {"알", "r"}, {"티", "t"}, {"유", "u"}, {"앤", "&"}};
+
+	/** 영문 글자 이름이 두 개 이상 이어진 곳만 영문으로(이마트·에스원처럼 하나뿐이면 그대로). 이어진 곳마다 2개 이상 어디서 끊어도 키 */
+	private static void latin(String s, int from, String done, java.util.Set<String> out) {
+		if (out.size() > 64) { // ponytail: 이름 하나에 이어진 곳이 여럿이면 경우가 늘어 상한. 실제 회사명은 한두 곳
+			return;
+		}
+		for (int i = from; i < s.length(); i++) {
+			List<Integer> ends = new ArrayList<>();
+			List<String> runs = new ArrayList<>();
+			StringBuilder run = new StringBuilder();
+			int j = i;
+			next:
+			while (j < s.length()) {
+				for (String[] l : LETTERS) {
+					if (s.startsWith(l[0], j)) {
+						run.append(l[1]);
+						j += l[0].length();
+						ends.add(j);
+						runs.add(run.toString());
+						continue next;
+					}
+				}
+				break;
+			}
+			if (ends.size() >= 2) {
+				String before = done + s.substring(from, i);
+				for (int k = 1; k < ends.size(); k++) {
+					latin(s, ends.get(k), before + runs.get(k), out);
+				}
+				out.add(before + s.substring(i)); // 바꾸지 않은 경우(한글 이름)
+				return;
+			}
+		}
+		out.add(done + s.substring(from));
 	}
 
 	/**
@@ -348,10 +416,30 @@ final class Elements {
 	 * otrCprInvstmntSttus 중 상장사(listed: 정규화한 회사명 → 종목, KRX 상장주식수가 있어야 현재 상장으로 본다). 장부가 큰 순 10곳과 경영참여 목적은 모두.
 	 * 시가(marketValue)는 시세 수집(A02) 뒤 스냅샷에서 계산한다
 	 */
+	/** lastTrade: KRX 시세가 있는 마지막 날(yyyyMMdd), 없으면 null */
+	record Corp(String name, Listed listed, String lastTrade) {}
+
+	/**
+	 * 회사명 키 → 종목. 같은 키를 여러 회사가 가지면 바꾸지 않은 이름이 같은 회사, 그다음 최근까지 거래된 회사
+	 * (상장폐지된 같은 이름 회사보다 지금 상장된 회사)
+	 */
+	static Map<String, Listed> index(List<Corp> corps) {
+		List<Corp> recent = new ArrayList<>(corps);
+		recent.sort(java.util.Comparator.comparing(Corp::lastTrade, java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder())));
+		Map<String, Listed> out = new java.util.HashMap<>();
+		recent.forEach(c -> out.putIfAbsent(keys(c.name()).iterator().next(), c.listed()));
+		recent.forEach(c -> keys(c.name()).forEach(k -> out.putIfAbsent(k, c.listed())));
+		return out;
+	}
+
+	static Listed find(Function<String, Listed> listed, String name) {
+		return keys(name).stream().map(listed).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+	}
+
 	static List<Map<String, Object>> listedHoldings(List<Map<String, String>> rows, Function<String, Listed> listed) {
 		List<Map<String, String>> stakes = new ArrayList<>(rows.stream()
 				.filter(r -> {
-					Listed l = r.get("inv_prm") == null ? null : listed.apply(norm(r.get("inv_prm")));
+					Listed l = r.get("inv_prm") == null ? null : find(listed, r.get("inv_prm"));
 					return l != null && l.listedShares() != null; // 고유번호에 종목코드가 남은 비상장·상장폐지 회사 제외
 				}).toList());
 		stakes.sort(Comparator.comparing((Map<String, String> r) -> {
@@ -364,7 +452,7 @@ final class Elements {
 			if (i >= 10 && !r.getOrDefault("invstmnt_purps", "").contains("경영")) {
 				continue;
 			}
-			Listed l = listed.apply(norm(r.get("inv_prm")));
+			Listed l = find(listed, r.get("inv_prm"));
 			BigDecimal ownership = pct(r.get("trmend_blce_qota_rt"));
 			out.add(obj("name", one(r.get("inv_prm")), "stockCode", l.stockCode(),
 					"shares", shares(num(r.get("trmend_blce_qy")), ownership, l.listedShares()),

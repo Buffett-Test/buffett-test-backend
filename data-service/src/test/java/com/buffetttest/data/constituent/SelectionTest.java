@@ -37,6 +37,9 @@ class SelectionTest {
 		assertFalse(Selection.eligible(row("123450", "하나스팩10호", "SPAC(소속부없음)")));
 		assertFalse(Selection.eligible(row("123460", "SK리츠", "")));
 		assertFalse(Selection.eligible(row("123470", "어떤회사", "관리종목(소속부없음)")));
+		// 외국기업은 소속부가 있거나(기술성장기업부) 코스피라 빈칸이어도 단축코드가 9로 시작한다
+		assertFalse(Selection.eligible(row("950260", "인제니아테라퓨틱스(Reg.S)", "기술성장기업부")));
+		assertFalse(Selection.eligible(row("900140", "엘브이엠씨홀딩스", "")));
 	}
 
 	private static Map<String, String> row(String code, String name, String sect) {

@@ -17,7 +17,8 @@ final class Selection {
 	/** KRX 일별매매정보 한 행이 지수 편입 대상인지. 지수 규칙의 근사: 보통주만, 스팩·리츠·관리·외국기업 제외 */
 	static boolean eligible(Map<String, String> row) {
 		String name = row.get("ISU_NM"), sect = row.getOrDefault("SECT_TP_NM", "");
-		return row.get("ISU_CD").endsWith("0") && !row.getOrDefault("MKTCAP", "").isBlank()
+		return row.get("ISU_CD").endsWith("0") && !row.get("ISU_CD").startsWith("9") // 외국기업 단축코드(900·950…)
+				&& !row.getOrDefault("MKTCAP", "").isBlank()
 				&& !name.contains("스팩") && !name.contains("리츠")
 				&& !sect.contains("SPAC") && !sect.contains("관리") && !sect.contains("외국") && !sect.contains("투자주의");
 	}

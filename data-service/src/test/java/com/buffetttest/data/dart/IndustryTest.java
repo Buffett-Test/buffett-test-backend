@@ -23,7 +23,7 @@ class IndustryTest {
 
 	@Test
 	void 사이클_업종_코드는_앞자리로_판정() {
-		for (String code : new String[] {"2611", "26120", "201", "24111", "3011", "501", "192", "411", "42"}) {
+		for (String code : new String[] {"2611", "26120", "201", "20111", "20411", "24111", "311", "3111", "31113", "501", "192", "411", "42"}) {
 			assertEquals("CYCLICAL", Industry.companyType(code, "x"), code);
 		}
 	}
@@ -34,6 +34,10 @@ class IndustryTest {
 		assertEquals("GENERAL", Industry.companyType("30121", "x")); // 현대자동차
 		assertEquals("GENERAL", Industry.companyType("2613", "x"));  // 반도체 아닌 전자부품
 		assertEquals("GENERAL", Industry.companyType("21", "x"));    // 의약품은 화학(20) 아님
+		assertEquals("GENERAL", Industry.companyType("3011", "x"));  // 자동차용 엔진. 조선(311) 아님
+		assertEquals("GENERAL", Industry.companyType("20423", "x")); // 화장품: 화학(20) 안의 2042는 사이클 아님
+		assertEquals("GENERAL", Industry.companyType("20422", "x")); // 세제·생활용품
+		assertEquals("GENERAL", Industry.companyType("2042", "x"));
 	}
 
 	@Test

@@ -80,13 +80,16 @@ public class ElementsController {
 		List<Map<String, Object>> issues = new ArrayList<>();
 		java.util.function.BiFunction<JsonNode, String, List<Map<String, String>>> use =
 				(node, label) -> Elements.beforeDeadline(rows(node), baseDate, label, issues);
+		// 그 기간에 연결 재무가 없으면 별도로 대체(SEPARATE_FALLBACK)
+		java.util.function.BiFunction<Period, String, List<Map<String, String>>> fin = (period, label) -> Elements.beforeDeadline(
+				Elements.statementsOrSeparate(div -> rows(statements(corp, period, div)), fs, label, issues), baseDate, label, issues);
 		String since = LocalDate.parse(baseDate, YMD).minusYears(3).format(YMD);
 
 		// ①
-		List<Map<String, String>> latestStatements = use.apply(statements(corp, latest, fs), "fnlttSinglAcntAll " + latest);
+		List<Map<String, String>> latestStatements = fin.apply(latest, "fnlttSinglAcntAll " + latest);
 		List<Map<String, Object>> rows = Elements.coreRows(latest, latestStatements,
-				use.apply(statements(corp, p.annual(), fs), "fnlttSinglAcntAll " + p.annual()),
-				prevQuarter == null ? List.of() : use.apply(statements(corp, prevQuarter, fs), "fnlttSinglAcntAll " + prevQuarter));
+				fin.apply(p.annual(), "fnlttSinglAcntAll " + p.annual()),
+				prevQuarter == null ? List.of() : fin.apply(prevQuarter, "fnlttSinglAcntAll " + prevQuarter));
 		Map<String, Object> fieldSources = new LinkedHashMap<>();
 		List<String> coreIds = new ArrayList<>(List.of(sLatest));
 		for (int i = 0; i < rows.size(); i++) {
@@ -215,16 +218,13 @@ public class ElementsController {
 
 	/** 정규화한 법인명 → 종목코드·상장주식수 */
 	private Map<String, Elements.Listed> listedCompanies(String date) {
-		Map<String, Elements.Listed> out = new HashMap<>();
-		jdbc.sql("""
-				SELECT c.stock_code, c.corp_name,
-				       (SELECT list_shrs FROM krx_daily k WHERE k.isu_cd = c.stock_code AND k.bas_dd <= ? ORDER BY bas_dd DESC LIMIT 1)
-				FROM dart_corp c""").param(date).query((rs, i) -> {
-			out.putIfAbsent(Elements.norm(rs.getString(2)),
-					new Elements.Listed(rs.getString(1), rs.getObject(3) == null ? null : rs.getLong(3)));
-			return null;
-		}).list();
-		return out;
+		return Elements.index(jdbc.sql("""
+				SELECT c.stock_code, c.corp_name, k.list_shrs, k.bas_dd
+				FROM dart_corp c LEFT JOIN LATERAL (SELECT list_shrs, bas_dd FROM krx_daily k
+				    WHERE k.isu_cd = c.stock_code AND k.bas_dd <= ? ORDER BY bas_dd DESC LIMIT 1) k ON true""").param(date)
+				.query((rs, i) -> new Elements.Corp(rs.getString(2),
+						new Elements.Listed(rs.getString(1), rs.getObject(3) == null ? null : rs.getLong(3)), rs.getString(4)))
+				.list());
 	}
 
 	private JsonNode statements(String corp, Period p, String fs) {
