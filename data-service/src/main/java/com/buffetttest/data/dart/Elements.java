@@ -6,6 +6,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -156,15 +157,38 @@ final class Elements {
 		return null;
 	}
 
-	// 차입금·사채 계정 합. ponytail: 이름 규칙. 상위 "차입금"과 하위 계정을 함께 표시하는 회사는 이중 합산될 수 있다
+	// 차입금·사채 계정 합(이름 규칙)
 	private static final Pattern BORROWING = Pattern.compile(
 			"(단기|장기|유동성장기)?차입(금|부채)|(유동성)?사채|유동성장기부채|전환사채|교환사채|신주인수권부사채");
+	private static final Set<String> PARENT_NAMES = Set.of("차입금", "차입부채", "사채");
 
+	/**
+	 * 차입금 행 합. 접두어 없는 이름(차입금·차입부채·사채)의 행이 바로 아래 이어지는 차입금 행들의 합과 같으면 상위 합계로 보고 뺀다
+	 * (예: 미래에셋생명 차입부채 아래 사채). 단기·장기·유동성 행은 금액이 우연히 같을 수 있어 상위로 보지 않는다.
+	 * ponytail: 금액 일치로 상하위를 추정. 하위 행 일부가 이름 규칙에 안 걸리는 회사는 여전히 이중 합산될 수 있다
+	 */
 	static Long borrowings(List<Map<String, String>> rows, String field) {
-		Long sum = null;
+		List<Long> vals = new ArrayList<>(); // 이어지는 차입금 행 묶음. 차입금이 아닌 행이 끼면 null로 끊는다
+		List<Boolean> generic = new ArrayList<>();
 		for (Map<String, String> r : rows) {
 			Long v = num(r.get(field));
-			if ("BS".equals(r.get("sj_div")) && v != null && BORROWING.matcher(r.getOrDefault("account_nm", "").replace(" ", "")).matches()) {
+			String nm = r.getOrDefault("account_nm", "").replace(" ", "");
+			vals.add("BS".equals(r.get("sj_div")) && v != null && BORROWING.matcher(nm).matches() ? v : null);
+			generic.add(PARENT_NAMES.contains(nm));
+		}
+		Long sum = null;
+		for (int i = 0; i < vals.size(); i++) {
+			Long v = vals.get(i);
+			if (v == null) {
+				continue;
+			}
+			long below = 0;
+			boolean parent = false;
+			for (int j = generic.get(i) ? i + 1 : vals.size(); j < vals.size() && vals.get(j) != null && !parent; j++) {
+				below += vals.get(j);
+				parent = v != 0 && below == v;
+			}
+			if (!parent) {
 				sum = (sum == null ? 0 : sum) + v;
 			}
 		}

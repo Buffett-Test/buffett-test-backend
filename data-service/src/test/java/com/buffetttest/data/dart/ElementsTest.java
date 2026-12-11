@@ -45,6 +45,33 @@ class ElementsTest {
 	}
 
 	@Test
+	void 차입금은_바로_아래_하위_행들의_합과_같은_상위_행을_두_번_더하지_않는다() {
+		// 미래에셋생명: 차입부채 2,992억 바로 아래에 같은 금액의 사채가 하위 행으로 붙어 있다
+		var parent = List.of(
+				acc("BS", "ifrs-full_Borrowings", "차입부채", "300", "", "", ""),
+				acc("BS", "ifrs-full_BondsIssued", "사채", "300", "", "", ""),
+				acc("BS", "ifrs-full_DeferredTaxLiabilities", "이연법인세부채", "7", "", "", ""));
+		assertEquals(300L, Elements.borrowings(parent, "thstrm_amount"));
+		var split = List.of(
+				acc("BS", "-표준계정코드 미사용-", "차입금", "100", "", "", ""),
+				acc("BS", "-표준계정코드 미사용-", "단기차입금", "60", "", "", ""), // 아래 두 행 합(40+20)과 같아도 단기 행은 상위로 보지 않음
+				acc("BS", "-표준계정코드 미사용-", "유동성장기차입금", "40", "", "", ""),
+				acc("BS", "-표준계정코드 미사용-", "사채", "20", "", "", ""));
+		assertEquals(120L, Elements.borrowings(split, "thstrm_amount"));
+		// 유동·비유동 금액이 우연히 같아도 사이에 다른 행이 있으면 둘 다 더한다(테스)
+		var apart = List.of(
+				acc("BS", "-표준계정코드 미사용-", "유동성장기차입금", "50", "", "", ""),
+				acc("BS", "ifrs-full_LeaseLiabilities", "리스부채", "9", "", "", ""),
+				acc("BS", "-표준계정코드 미사용-", "장기차입금", "50", "", "", ""));
+		assertEquals(100L, Elements.borrowings(apart, "thstrm_amount"));
+		// 나란히 있는 형제 행은 금액이 달라서 모두 더한다
+		var siblings = List.of(
+				acc("BS", "-표준계정코드 미사용-", "사채", "80", "", "", ""),
+				acc("BS", "-표준계정코드 미사용-", "장기차입금", "12", "", "", ""));
+		assertEquals(92L, Elements.borrowings(siblings, "thstrm_amount"));
+	}
+
+	@Test
 	void 설비투자는_유형자산_취득에_무형자산_취득_행을_모두_더한다() {
 		// 계약 v2 FCF: 영업현금흐름 − 유형·무형 영업자산의 현금 취득액. 무형자산은 여러 행으로 나뉘어 따로 나가는 회사가 있다(예: 디케이티)
 		var rows = List.of(
