@@ -1,0 +1,107 @@
+# 평가 서비스 B02 작업 기록
+
+대상은 개발 일정 체크리스트의 B02-01~B02-04다. B01 워커 완료를 선행으로 사용한다. B02-01의 게시 확정은 B03 검증과 B04 발신 경계까지 연결한 뒤 판정한다. 실제 Processor 연결·복구와 공유 환경 검증은 B02·M1에 남긴다.
+
+## 사전 선별 입력
+
+### 기존 확정 계약
+
+결정 기록 §12·15–16의 세 관점(저평가, 수익성·건전성, 실적 개선)과 세 공통 제외 조건(최근 5영업일 연속 거래량 0, 연간 재무 3개년 미만, 자본총계 음수)을 사용한다. 사업 부문 라벨이 준비되기 전에는 DART 중분류를 쓴다. 선별용 지표와 Small의 사업연도 공통표는 정의와 기간을 구분한다. [결정 기록 §12](../../buffett-test-architecture/docs/결정_기록.md#12-사전-선별-규칙-2026-11-27) · [운영 스냅샷 스키마](https://github.com/Buffett-Test/buffett-test-architecture/blob/main/docs/architecture/스냅샷_스키마.md)
+
+`GET /v1/screening-metrics?priceDate&asOf`의 현행 생산 코드는 `priceDate`에 `YYYYMMDD`를 받아 실제 거래일을 ISO 날짜로 돌려준다. 응답은 `priceDate`, `asOf`, `companies`, `failed`를 포함한다. `companies[]`에는 기업 ID, 이름, 시장, 시총, 아래 제외 판정 지표 및 `issues`가 있다. `failed[]`는 수집 전 등으로 기업 자료를 구성하지 못한 사유다. 응답 표본은 아래 팀원 A 인계 확인을 따른다. [배치 조회 코드](../data-service/src/main/java/com/buffetttest/data/dart/ValuationController.java)
+
+| 기존 필드 | 현재 생산 의미 | 공통 제외 판정 |
+| --- | --- | --- |
+| `companies[].zeroVolumeDays5` | 기준일까지 최근 5거래일 중 거래량 0인 날의 수. 거래정지일은 거래량 0으로 들어간다. 그 5거래일 구간에 시세를 받지 않은 평일이 있거나 5거래일이 쌓이지 않았으면 `null`이다(결정 기록 §22). 5년 시세 구간의 빈 날과는 무관하다. | 5건이면 제외. `null`은 판정 불가로 제외한다(§21). |
+| `screeningMetrics[]`의 `ANNUAL_YEARS` | `value`는 연간 재무가 확보된 사업연도 수이며 최대 5, `periodType=FY`, `unit=COUNT`다. 연간 재무가 없으면 `null`이 아니라 0이다. | 3개년 미만(0 포함)이면 제외. |
+| `screeningMetrics[]`의 `TOTAL_EQUITY` | 최신 보고 시점의 기말 자본총계. `periodType=QUARTER`, `unit=KRW`이며 최근 분기 보고서에 값이 없으면 `value=null`과 사유를 제공한다. 공통 제외 판정값 중 실제로 `null`이 되는 것은 이것뿐이다. | 음수면 제외. `null`은 판정 불가로 제외한다(§21). |
+
+[거래량 계산](../data-service/src/main/java/com/buffetttest/data/krx/PriceHistory.java) · [재무 지표 계산](../data-service/src/main/java/com/buffetttest/data/dart/Metrics.java)
+
+### B02 선별 결정
+
+- 지난주 후보 중 공통 제외에 해당하지 않는 기업을 우선 포함한다. 제외한 기존 후보는 사유를 남긴다.
+- 전체 30개를 목표로 남은 자리를 세 관점에 최대한 균등 배분한다. 이미 뽑힌 기업은 건너뛰고 해당 관점의 다음 순위로 채운다.
+- 동일 점수는 기업 ID 오름차순으로 정한다. 필수 지표 결측은 해당 관점에서 제외하되 다른 관점의 적격 여부는 별도로 판단한다. 결측을 0으로 채우거나 추정하지 않는다.
+- 한 관점의 적격 기업이 부족하면 다른 관점의 적격 기업으로 보충한다. 전체 적격 풀이 30개보다 작으면 실제 수와 부족 사유를 기록한다. M1 단순화는 별도 합의가 있어야 한다.
+
+### 팀원 A 인계 확인 (2026-12-11)
+
+- 생산 코드: Backend `origin/main` 78375eb(PR #9 업종·유형, PR #10 거래량 0일 수)의 `ValuationController.screening`·`Industry`·`PriceHistory.zeroVolumeDays5`. 문서: architecture `main` bd2fe8c(결정 기록 §20–22, examples/README 1-2절). 이 작업 브랜치(기준 96b0d57)에는 아직 병합되지 않았다.
+- 기업마다 `industryCode`·`industryDivision`(앞 두 자리)·`companyType`(`GENERAL`·`FINANCIAL`·`HOLDING`·`CYCLICAL`). 기업개황에 업종코드가 없으면 세 값이 모두 `null`이다. 현재 구성종목 350곳의 업종코드 결측은 0곳이고(A 확인), `null`은 DART 조회 실패 때만 생긴다.
+- 지표 항목의 키는 `name`이며 28개 고정, 결측은 `value: null` + `reason`. 기준일 시세가 없는 기업은 `companies`가 아니라 `failed`에 들어간다.
+- 요청 전체 실패는 `priceDate` 공개 전 409뿐이고 본문 `message`에 사유가 있다. 목요일 휴장이면 응답 `priceDate`가 직전 거래일이다.
+- 결측 처리는 결정 기록 §21로 확정했다. 업종·유형 `null`은 저평가·수익성 관점에서만 제외하고, 공통 제외 판정값 `null`은 통과로 보지 않고 제외한다. 350곳의 자본총계 결측 비율은 첫 전체 수집 뒤 A가 알려 준다.
+- 표본 세 개(SK하이닉스·KB금융·HLB)를 `src/test/resources/screening/`에 복사해 계약 테스트에 쓴다. 공개 표본은 KRX 값(시총·PER·PBR·PER_NORMALIZED_5Y)이 가려져 있어 저평가 관점의 실제 순위는 확인하지 못했다.
+
+## B02-02 사전 선별과 평가 대상 등록
+
+일요일 09:00 KST 스케줄이 그 주 계획이 없으면 `GET /v1/screening-metrics?priceDate=목요일&asOf=토요일 09:00`을 조회해 선별하고(`WeeklyScreeningPlanner`), 결과를 `stageWeeklyPlan`으로 등록한 뒤 B02-01의 점유·스냅샷·Small 접수로 넘어간다. 이미 등록된 계획은 다시 선별하지 않는다. 조회·계약 위반·적격 0개면 계획 없이 기록만 남기고 외부 호출을 더 하지 않는다. `batchId`는 평가 일요일의 ISO 주(예 `2026-W51`), `priceDate`는 응답의 실제 거래일이다. 배치 승인 조건(`conditions`)은 두지 않고 빈 목록으로 등록한다(2026-12-11 결정). 계약 v2상 필수조건 없음으로 처리되며, 조건을 도입하면 설정 파일에 고정해 다음 주 배치부터 적용한다. 등록한 배치의 조건은 복구·재선정에서도 바꾸지 않는다. 선별 결과(선정·관점별 순위·표시, 공통 제외, 관점 제외 사유, 지난주 후보 제외 사유, 부족 수)는 `evaluation_weekly_plan.screening`(V3)에 함께 저장한다.
+
+| 단계 | 규칙 (`WeeklyScreening`) |
+| --- | --- |
+| 데이터 실패 | `failed[]` 기업은 선별하지 않고 사유를 기록한다. |
+| 공통 제외 | 거래량 0이 5일, 연간 재무 3개년 미만, 자본총계 음수. 판정 값이 `null`이면 통과로 보지 않고 `*_UNKNOWN`으로 제외한다. |
+| 저평가 | 일반 PER, 금융·지주 PBR, 사이클 5개년 정상화 PER + PBR. 업종 내 백분위와 전체 백분위의 평균(B)과 성장 보정(C)을 1:1. C는 포워드 PER 대신(§12)이므로 매출 증가율과 영업이익 개선 분기 수의 백분위 평균이고, 금융은 매출이 없어 개선 분기 수만 쓴다. 순위 비교 그룹은 중분류, 8개 미만이면 KSIC 대분류, 그래도 8개 미만이면 전체. 순이익 적자로 PER이 없으면 이 관점에서 제외한다. 가드: TTM 영업적자, 영업이익 감소 3분기 이상(사이클 2), 부채비율 급증(직전 결산 대비 +30%p 이상이면서 1.5배 이상, 사이클은 +20%p·1.3배, 금융 제외). |
+| 수익성·건전성 | 일반·사이클: 수준(ROIC·영업이익률 5년) 40, 안정성(흑자 연수·이익률 변동폭) 30, 건전성(순차입금/EBITDA·이자보상배율) 20, 현금 질(CFO/순이익·FCF 흑자 연수) 10. 건전성·현금 질은 있는 지표만 평균하고 둘 다 없으면 그 항목을 빼고 가중치를 다시 나눈 뒤 `NO_*_METRIC`으로 표시한다. 가드: CFO 2년 연속 적자, 이자보상배율 1 미만. 금융·지주: ROE 5년 평균 40, 순이익 흑자 연수·ROE 변동폭 30. 순이익/영업이익 1.5 초과는 일회성 의심 표시(지주는 지분법이익이 매년 영업외로 잡혀 표시하지 않음). |
+| 실적 개선 | 영업이익률 변화·매출 증가율·개선 분기 수 균등. TTM 영업적자이고 흑자 분기 2개 미만이면 제외, 흑자 분기 2개 이상이면 `TURNAROUND` 표시. 사이클은 영업이익률 5년 백분위와 함께 표시. |
+| 배분 | 지난주 후보 중 공통 제외·데이터 실패가 아닌 기업을 먼저 넣는다. 남은 자리는 저평가→수익성→실적 개선 순환으로 한 곳씩 뽑아 최대한 균등하게 하고(남는 자리는 저평가부터), 이미 뽑힌 기업은 건너뛴다. 업종 상한은 §12 "업종당 상한(관점당 3개)"에 따라 **세 관점 각각** DART 중분류당 3개다. 소진된 관점의 차례는 다른 관점이 채운다. |
+| 동률·결측·부족 | 점수 동률은 기업 ID 오름차순. 백분위는 같은 값에 평균 순위를 준다. 관점의 필수 지표가 `null`이면 그 관점에서만 `MISSING:*`로 제외하고 0이나 추정값을 넣지 않는다. 적격이 30개 미만이면 전부 등록하고 부족 수와 사유를 기록한다. 적격이지만 모든 관점에서 업종 상한에 걸려 빠진 기업이 있으면 그 수도 사유에 남긴다. |
+
+### 시작값과 조정 계획 (2026-12-11)
+
+아래 규칙은 결정 기록 §12의 방향(입구로서 놓치지 않기, 가치 함정 경계, 지속성, 업종 독점 방지)과 대조해 **시작값으로 확정**했다. 결정 기록에 수치가 없던 값이므로 첫 350개 실측 결과를 본 뒤 조정할 예정이다(§12 "실제 350개 결과를 보고 조정"). 조정 근거는 `evaluation_weekly_plan.screening`의 관점별 제외 사유·상한 건너뜀·부족 기록이다.
+
+| # | 규칙 | 시작값 | 실측에서 볼 것 |
+| --- | --- | --- | --- |
+| B2 | 순이익 적자 기업 | 저평가 관점에서 제외 | `MISSING:PER` 기업 수. 많으면 적자 일반 기업끼리 PBR로 비교 |
+| B3 | 성장 보정 | 매출 증가율 + 개선 분기 수 (금융은 개선 분기 수) | 실적 개선 관점과의 중복 정도 |
+| B4 | 가치 함정 가드 | 감소 3분기(사이클 2), 부채비율 +30%p·1.5배(사이클 +20%p·1.3배), 금융 예외 | 가드별 제외 수와 제외된 기업의 실제 사유 |
+| B5 | 일회성 의심 표시 | 순이익/영업이익 1.5 초과, 지주 제외 | 표시 비율 |
+| B6 | 건전성·현금 질 결측 | 그 항목을 빼고 가중치 재분배 | `NO_HEALTH_METRIC` 비율. 이자 지급 없음과 값 없음이 나뉘면 무차입을 건전성에 반영 |
+| B7 | 지주 경로 | 저평가 PBR, 수익성 ROE (금융과 같음) | 중분류 64에서 금융지주와 지주가 상한을 다투는지 |
+| B8 | 작은 업종 | 중분류 → KSIC 대분류 → 전체 | 대분류로 합쳐진 기업 수. A06 사업 부문 라벨 뒤 교체 |
+| B9 | 업종 상한 | 세 관점 각각 중분류당 3개 | 관점별 상한 건너뜀 수 |
+| B10 | 남는 자리 | 저평가 → 수익성 → 실적 개선 순환 | 관점별 실제 배분 |
+
+### B02-02 미확정·연결 대기
+
+- **지난주 후보 출처**: 게시 후보 기록은 B03/B04 게시 흐름에 생긴다. 그 전까지 `PreviousWeekCandidates`는 빈 목록을 돌려준다. 선별 로직의 포함·제외 사유 기록은 테스트로 검증했다.
+- **선별 점수·가드의 평가 입력 전달**(§12): Small 계약 v2에 해당 필드가 없어 `screening` 기록에만 남긴다.
+- **조회 시간**: 데이터 서비스 배치 조회의 읽기 제한은 2분이다. 350개 실측 시간은 미확인이다.
+- **실제 30개 인수**: KRX 값이 있는 실제 350개 응답과 공유 환경 연결은 M1 통합 검증에서 확인한다.
+
+## B02-01 주간 실행
+
+평가 서비스의 Spring 스케줄은 매주 일요일 09:00 KST에 실행된다. 평가를 시작하려면 선별 단계에서 내부 `EvaluationBatchStore.stageWeeklyPlan`에 토요일 09:00 KST 마감과 확정 거래일, 배치 승인 조건 및 선별한 기업 ID를 등록해야 한다. 등록된 계획을 평가 스키마에서 한 번만 점유하고, 스냅샷 확보에 성공한 대상의 Small 작업을 접수한다. 계획이 없으면 같은 실행에서 B02-02 선별로 등록을 시도하고, 선별이 실패하면 스냅샷·워커 호출 없이 종료한다.
+
+점유 이력은 스냅샷 생성이나 작업의 성공을 뜻하지 않는다. 일부 스냅샷만 확보한 경우 확인된 대상만 접수한다. 실행 중 중단되면 평가 이력과 Processor 접수 상태를 확인한 뒤 복구 여부를 판단한다. 재기동 시 지난 주간 실행을 자동으로 보충하지 않는다. 실제 데이터 서비스 응답으로의 선별과 실제 Processor 실행은 통합 검증에 남아 있다. 정시 게시 확정은 B03·B04 인계 후 검증한다.
+
+## B02 검증 진입점
+
+Backend 루트에서 `.\gradlew.bat :evaluation-service:test :evaluation-service:bootJar`를 사용한다. 루프백 계약 테스트와 배치 조정 테스트는 기본 실행에 포함된다. PostgreSQL 이력 테스트는 별도로 준비한 테스트 전용 `buffett_b02_test`에서만 실행한다. `B02_TEST_JDBC_URL`은 5432보다 큰 포트를 사용하는 `127.0.0.1`의 PostgreSQL URL, `B02_TEST_JDBC_USER`와 `B02_TEST_JDBC_PASSWORD`는 해당 DB에만 접근하는 테스트 자격 증명이다. 실행할 때마다 생성한 스키마에서 Flyway를 적용하고, 테스트를 마치면 그 스키마를 정리한다. 환경 변수가 없으면 이 테스트는 건너뛴다.
+
+### PostgreSQL 이력 테스트 준비
+
+테스트(`EvaluationBatchStorePostgresTest`)는 접속 전에 대상을 검사한다. 호스트는 `127.0.0.1`(`localhost` 불가), 포트는 5432 초과, DB 이름은 `buffett_b02_test`이어야 하며 URL에 쿼리나 사용자 정보를 넣지 않는다. 조건이 어긋나면 접속하지 않고 실패한다. 공유 DB·운영 DB·Compose 기본값(`localhost:5432/buffett`)은 쓰지 않는다. 스키마와 마이그레이션은 테스트가 실행마다 임의 스키마를 만들어 Flyway(V1–V3)로 적용하고 끝나면 지우므로 따로 준비하지 않는다.
+
+Backend 루트의 PowerShell에서 일회용 컨테이너로 실행한다. 비밀번호는 실행할 때마다 만들고 파일이나 기록에 남기지 않는다.
+
+```powershell
+$pw = -join ((48..57 + 97..122) | Get-Random -Count 24 | ForEach-Object { [char]$_ })
+docker run -d --rm --name b02-pg-test -p 127.0.0.1:55432:5432 `
+  -e POSTGRES_DB=buffett_b02_test -e POSTGRES_USER=b02test -e POSTGRES_PASSWORD=$pw postgres:19
+docker exec b02-pg-test pg_isready -U b02test -d buffett_b02_test -h 127.0.0.1   # accepting connections 확인
+
+$env:B02_TEST_JDBC_URL = 'jdbc:postgresql://127.0.0.1:55432/buffett_b02_test'
+$env:B02_TEST_JDBC_USER = 'b02test'
+$env:B02_TEST_JDBC_PASSWORD = $pw
+.\gradlew.bat :evaluation-service:test :evaluation-service:bootJar --rerun-tasks
+
+docker stop b02-pg-test   # --rm이라 정지와 함께 삭제
+Remove-Item Env:B02_TEST_JDBC_URL, Env:B02_TEST_JDBC_USER, Env:B02_TEST_JDBC_PASSWORD
+```
+
+- 이미지는 Compose와 같은 `postgres:19`다. 55432가 사용 중이면 5432보다 큰 다른 포트로 바꾸고 URL도 함께 바꾼다.
+- `--rerun-tasks`로 이전 결과의 재사용을 막는다.
+- 실행 여부는 `build/test-results/test/TEST-com.buffetttest.evaluation.EvaluationBatchStorePostgresTest.xml`의 `tests="4" skipped="0" failures="0"`로 확인한다. 건너뛰었다면 DB 테스트가 실행되지 않은 것이다.

@@ -1,0 +1,228 @@
+package com.buffetttest.evaluation;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import com.buffetttest.evaluation.EvaluationBatch.Condition;
+import com.buffetttest.evaluation.EvaluationBatch.RunStatus;
+import com.buffetttest.evaluation.EvaluationBatch.SelectionEntry;
+
+@Timeout(10)
+class EvaluationClientsTest {
+
+	private static final String AS_OF = "2026-12-19T09:00:00+09:00";
+	private static final WeeklyEvaluationWindow WINDOW = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-20"));
+	private static final JsonMapper JSON = JsonMapper.builder().build();
+	private final AtomicReference<JsonNode> request = new AtomicReference<>();
+	private HttpServer server;
+	private EvaluationClients clients;
+
+	@BeforeEach
+	void openLoopback() throws IOException {
+		server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+		server.start();
+		String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+		clients = new EvaluationClients(baseUrl, baseUrl);
+	}
+
+	@AfterEach
+	void closeLoopback() {
+		if (server != null) {
+			server.stop(0);
+		}
+	}
+
+	@Test
+	void usesKstCollectionEvaluationAndPublicationTimes() {
+		assertEquals(LocalDate.parse("2026-12-17"), WINDOW.requestedPriceDate());
+		assertEquals(OffsetDateTime.parse(AS_OF), WINDOW.asOf());
+		assertEquals(OffsetDateTime.parse("2026-12-20T09:00:00+09:00"), WINDOW.evaluationAt());
+		assertEquals(OffsetDateTime.parse("2026-12-21T09:00:00+09:00"), WINDOW.publicationCutoff());
+		assertThrows(IllegalArgumentException.class, () -> new WeeklyEvaluationWindow(LocalDate.parse("2026-12-19")));
+	}
+
+	@Test
+	void preparesSnapshotsWithTheConfirmedTradingDayAndPreservesFailures() {
+		stubPost("/v1/snapshots", 200, """
+				{"asOf":"2026-12-19T00:00:00Z","snapshots":[{"companyId":"A","snapshotId":"SN-A","created":false}],
+				 "failed":[{"companyId":"B","reason":"missing fixture"}]}
+				""");
+
+		Map<String, Object> result = clients.prepareSnapshots(WINDOW, WINDOW.requestedPriceDate().minusDays(1), List.of("A", "B"));
+
+		assertEquals(AS_OF, request.get().path("asOf").asString());
+		assertEquals("2026-12-16", request.get().path("priceDate").asString());
+		assertEquals(JSON.readTree("[\"A\",\"B\"]"), request.get().path("companyIds"));
+		assertEquals(List.of(Map.of("companyId", "B", "reason", "missing fixture")), result.get("failed"));
+	}
+
+	@Test
+	void filtersSmallConditionsAndKeepsTheSuppliedSnapshot() {
+		stubPost("/v1/small-evaluations", 202, """
+				{"jobId":"small-job"}
+				""");
+		EvaluationBatch batch = batch(List.of(condition("global", "ALL"), condition("own", "A"), condition("other", "B")));
+		Map<String, Object> snapshot = Map.of("schemaVersion", 2, "companyId", "A", "snapshotId", "SN-A",
+				"asOf", AS_OF, "sections", Map.of());
+
+		assertEquals("small-job", clients.submitSmall(batch, "A", "EV-A", "SN-A", snapshot));
+
+		JsonNode body = request.get();
+		assertEquals(JSON.valueToTree(snapshot), body.path("snapshot"));
+		assertEquals("EV-A", body.path("evaluationId").asString());
+		assertEquals(2, body.path("conditions").size());
+		assertEquals("global", body.path("conditions").get(0).path("conditionId").asString());
+		assertEquals("own", body.path("conditions").get(1).path("conditionId").asString());
+	}
+
+	@Test
+	void rejectsSmallInputWhenRequestedSnapshotOrCutoffDiffers() {
+		EvaluationBatch batch = batch(List.of());
+		Map<String, Object> snapshot = Map.of("companyId", "A", "snapshotId", "SN-A", "asOf", "2026-12-20T09:00+09:00");
+		assertThrows(IllegalArgumentException.class, () -> clients.submitSmall(batch, "A", "EV-A", "SN-A", snapshot));
+		assertThrows(IllegalArgumentException.class, () -> clients.submitSmall(batch, "A", "EV-A", "SN-other", snapshot));
+	}
+
+	@Test
+	void keepsLargeEntryStatesAndWithholdsStaleOrUnverifiedDocuments() {
+		stubPost("/v1/batch-selections", 202, """
+				{"jobId":"large-job"}
+				""");
+		EvaluationBatch batch = batch(List.of(condition("shared", "ALL")));
+		List<SelectionEntry> entries = List.of(
+				new SelectionEntry("A", "EV-A", "SN-A", RunStatus.COMPLETED, smallDocument("A", "EV-A"), null),
+				new SelectionEntry("B", "EV-B-new", "SN-B", RunStatus.COMPLETED, smallDocument("B", "EV-B-old"), null),
+				new SelectionEntry("C", "EV-C", "SN-C", RunStatus.COMPLETED, null, "Unverified evidence"),
+				new SelectionEntry("D", "EV-D", "SN-D", RunStatus.FAILED, null, null),
+				new SelectionEntry("E", null, null, RunStatus.NOT_EVALUATED, null, null));
+
+		assertEquals("large-job", clients.submitSelection(batch, "SEL-new", entries));
+
+		JsonNode body = request.get();
+		assertEquals("SEL-new", body.path("selectionId").asString());
+		assertEquals("shared", body.path("conditions").get(0).path("conditionId").asString());
+		JsonNode rows = body.path("entries");
+		assertEquals(5, rows.size());
+		assertEquals("EV-A", rows.get(0).path("evaluation").path("evaluationId").asString());
+		assertEquals("COMPLETED", rows.get(1).path("runStatus").asString());
+		assertEquals("EV-B-new", rows.get(1).path("expectedEvaluationId").asString());
+		assertTrue(rows.get(1).path("evaluation").isNull());
+		assertTrue(rows.get(1).path("reviewReason").isString());
+		assertEquals("Unverified evidence", rows.get(2).path("reviewReason").asString());
+		assertEquals("FAILED", rows.get(3).path("runStatus").asString());
+		assertTrue(rows.get(3).path("evaluation").isNull());
+		assertEquals("NOT_EVALUATED", rows.get(4).path("runStatus").asString());
+		assertTrue(rows.get(4).path("evaluation").isNull());
+	}
+
+	@Test
+	void rejectsDuplicateBatchConditionsAndCompanies() {
+		assertThrows(IllegalArgumentException.class, () -> batch(List.of(condition("same", "ALL"), condition("same", "B"))));
+		SelectionEntry entry = new SelectionEntry("A", null, null, RunStatus.NOT_EVALUATED, null, null);
+		assertThrows(IllegalArgumentException.class, () -> clients.submitSelection(batch(List.of()), "SEL-new", List.of(entry, entry)));
+	}
+
+	@Test
+	void requires202AtSubmissionAndTheSameJobIdAtLookup() {
+		stubPost("/v1/batch-selections", 200, """
+				{"jobId":"large-job"}
+				""");
+		server.createContext("/v1/jobs/large-job", exchange -> respond(exchange, 200, """
+				{"jobId":"stale-job","status":"COMPLETED","result":{}}
+				"""));
+
+		SelectionEntry entry = new SelectionEntry("A", null, null, RunStatus.NOT_EVALUATED, null, null);
+		assertThrows(IllegalStateException.class, () -> clients.submitSelection(batch(List.of()), "SEL-new", List.of(entry)));
+		assertThrows(IllegalStateException.class, () -> clients.getJob("large-job"));
+	}
+
+	private static EvaluationBatch batch(List<Condition> conditions) {
+		return new EvaluationBatch("2026-W51", WINDOW.asOf(), conditions);
+	}
+
+	private static Condition condition(String id, String target) {
+		return new Condition(id, target, "fixture criterion", "fixture evidence");
+	}
+
+	private static Map<String, Object> smallDocument(String companyId, String evaluationId) {
+		return Map.of("companyId", companyId, "evaluationId", evaluationId, "snapshotId", "SN-" + companyId,
+				"meta", Map.of("contractVersion", 2, "batchId", "2026-W51", "asOf", AS_OF,
+						"variant", "D0", "timeMode", "STRICT"));
+	}
+
+	@Test
+	void requestsScreeningMetricsForTheThursdayAndCutoffAndReadsTheHolidaySample() throws IOException {
+		AtomicReference<String> query = new AtomicReference<>();
+		String holiday = fixture("screening-metrics-holiday.json");
+		server.createContext("/v1/screening-metrics", exchange -> {
+			query.set(exchange.getRequestURI().getRawQuery());
+			respond(exchange, 200, holiday);
+		});
+		var window = new WeeklyEvaluationWindow(LocalDate.parse("2026-09-27"));
+
+		Map<String, Object> body = clients.screeningMetrics(window);
+
+		// '+' in the offset must be percent-encoded or the server reads it as a space.
+		assertTrue(query.get().endsWith("%2B09%3A00"), query.get());
+		assertEquals("priceDate=20260924&asOf=2026-09-26T09:00:00+09:00", URI.create("?" + query.get()).getQuery());
+		ScreeningInput input = ScreeningInput.from(body, window);
+		assertEquals(LocalDate.parse("2026-09-23"), input.priceDate());
+	}
+
+	@Test
+	void reportsTheDataServiceReasonWhenTheThursdayCloseIsNotPublished() throws IOException {
+		String notPublished = fixture("screening-metrics-not-published.json");
+		server.createContext("/v1/screening-metrics", exchange -> respond(exchange, 409, notPublished));
+
+		var ex = assertThrows(IllegalStateException.class, () -> clients.screeningMetrics(WINDOW));
+
+		assertTrue(ex.getMessage().contains("HTTP 409"), ex.getMessage());
+		assertTrue(ex.getMessage().contains("20261217"), ex.getMessage());
+	}
+
+	static String fixture(String name) throws IOException {
+		try (var in = EvaluationClientsTest.class.getResourceAsStream("/screening/" + name)) {
+			return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+		}
+	}
+
+	private void stubPost(String path, int status, String response) {
+		server.createContext(path, exchange -> {
+			if (!"POST".equals(exchange.getRequestMethod())) {
+				respond(exchange, 405, "{}");
+				return;
+			}
+			request.set(JSON.readTree(exchange.getRequestBody()));
+			respond(exchange, status, response);
+		});
+	}
+
+	private static void respond(HttpExchange exchange, int status, String response) throws IOException {
+		byte[] bytes = response.getBytes(StandardCharsets.UTF_8);
+		try (exchange) {
+			exchange.getResponseHeaders().set("Content-Type", "application/json");
+			exchange.sendResponseHeaders(status, bytes.length);
+			exchange.getResponseBody().write(bytes);
+		}
+	}
+}

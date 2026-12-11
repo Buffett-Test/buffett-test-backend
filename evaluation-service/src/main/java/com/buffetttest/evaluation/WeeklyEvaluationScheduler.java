@@ -1,0 +1,98 @@
+package com.buffetttest.evaluation;
+
+import java.time.DayOfWeek;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.Scheduled;
+
+@Configuration(proxyBeanMethods = false)
+@EnableScheduling
+class WeeklyEvaluationScheduler {
+
+	private static final String KST = "Asia/Seoul";
+	private static final Logger log = LoggerFactory.getLogger(WeeklyEvaluationScheduler.class);
+
+	private final EvaluationBatchStore store;
+	private final WeeklyEvaluationRunner runner;
+	private final WeeklyScreeningPlanner planner;
+
+	WeeklyEvaluationScheduler(EvaluationBatchStore store, WeeklyEvaluationRunner runner, WeeklyScreeningPlanner planner) {
+		this.store = store;
+		this.runner = runner;
+		this.planner = planner;
+	}
+
+	@Scheduled(cron = "0 0 9 * * SUN", zone = KST)
+	void startWeeklyEvaluation() {
+		startWeeklyEvaluation(Instant.now());
+	}
+
+	void startWeeklyEvaluation(Instant now) {
+		var localTime = now.atZone(ZoneId.of(KST));
+		if (localTime.getDayOfWeek() != DayOfWeek.SUNDAY) {
+			return;
+		}
+		var window = new WeeklyEvaluationWindow(localTime.toLocalDate());
+		if (now.isBefore(window.evaluationAt().toInstant())) {
+			return;
+		}
+		screenUnlessPlanned(window);
+		var plan = store.claimWeeklyPlan(window, localTime.toOffsetDateTime());
+		if (plan.isEmpty()) {
+			log.info("Weekly evaluation has no unclaimed plan for {}", window.evaluationAt());
+			return;
+		}
+		dispatch(plan.get());
+	}
+
+	/** Sunday 09:00 screening (시스템구조 §4-1). A plan staged earlier, e.g. by an operator, is kept. */
+	private void screenUnlessPlanned(WeeklyEvaluationWindow window) {
+		if (store.hasWeeklyPlan(window)) {
+			return;
+		}
+		try {
+			planner.stage(window);
+		} catch (RuntimeException ex) {
+			log.error("Weekly screening for {} failed: {}", window.evaluationAt(), ex.getMessage());
+		}
+	}
+
+	private void dispatch(WeeklyEvaluationPlan plan) {
+		String batchId = plan.batch().batchId();
+		try {
+			Map<String, Object> prepared = runner.prepare(plan.batch(), plan.window(), plan.priceDate(), plan.companyIds());
+			Map<String, String> snapshots = snapshotsFor(plan, (List<?>) prepared.get("snapshots"));
+			if (snapshots.isEmpty()) {
+				log.warn("Weekly evaluation {} has no snapshots for its selected companies", batchId);
+				return;
+			}
+			var submissions = runner.startSmallBatch(plan.batch(), snapshots);
+			long accepted = submissions.values().stream().filter(submission -> submission.jobId() != null).count();
+			log.info("Weekly evaluation {}: selected={}, snapshots={}, Small acknowledged={}",
+					batchId, plan.companyIds().size(), snapshots.size(), accepted);
+		} catch (RuntimeException ex) {
+			// Claim stays recorded. A failed response can follow an accepted worker request.
+			log.error("Weekly evaluation {} stopped during dispatch ({})", batchId, ex.getClass().getSimpleName());
+		}
+	}
+
+	private static Map<String, String> snapshotsFor(WeeklyEvaluationPlan plan, List<?> prepared) {
+		Map<String, String> snapshots = new LinkedHashMap<>();
+		for (Object row : prepared) {
+			if (!(row instanceof Map<?, ?> fields) || !(fields.get("companyId") instanceof String companyId)
+					|| !plan.companyIds().contains(companyId) || !(fields.get("snapshotId") instanceof String snapshotId)
+					|| snapshotId.isBlank() || snapshots.putIfAbsent(companyId, snapshotId) != null) {
+				throw new IllegalStateException("Snapshot response does not match the staged company list");
+			}
+		}
+		return snapshots;
+	}
+}

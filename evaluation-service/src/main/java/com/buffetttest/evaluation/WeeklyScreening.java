@@ -1,0 +1,571 @@
+package com.buffetttest.evaluation;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+import com.buffetttest.evaluation.ScreeningInput.Company;
+
+/**
+ * Quantitative pre-screening (decision record §12, §15, §16, §20 and the B02 user decisions in
+ * evaluation-service/README.md). Pure function of the screening response and last week's candidates.
+ *
+ * <p>Thresholds marked "provisional" are not fixed by the decision record. They start here and are
+ * adjusted after the first 350-company run (§12: "실제 350개 결과를 보고 조정").
+ */
+final class WeeklyScreening {
+
+	static final int TARGET = 30;
+	/** §12 "업종당 상한(관점당 3개)": at most 3 per DART division in each perspective. */
+	static final int PER_INDUSTRY = 3;
+	static final int MIN_INDUSTRY_GROUP = 8;
+
+	// provisional guard thresholds
+	static final int DECLINED_QUARTERS_GUARD = 3;
+	static final int DECLINED_QUARTERS_GUARD_CYCLICAL = 2;
+	/** A surge needs both: the increase in %p and the ratio to the previous fiscal year-end. */
+	static final double DEBT_RATIO_SURGE_POINTS = 0.3;
+	static final double DEBT_RATIO_SURGE_MULTIPLE = 1.5;
+	static final double DEBT_RATIO_SURGE_POINTS_CYCLICAL = 0.2;
+	static final double DEBT_RATIO_SURGE_MULTIPLE_CYCLICAL = 1.3;
+	static final double ONE_OFF_INCOME_RATIO = 1.5;
+
+	enum Perspective { VALUE, QUALITY, IMPROVEMENT }
+
+	/** industryGroup: VALUE ranking peer group (null elsewhere). industry: DART division for the cap. */
+	record Ranked(String companyId, double score, String industryGroup, String industry, List<String> flags) {}
+
+	record Selection(String companyId, String selectedBy, Integer rank, Map<Perspective, Integer> ranks,
+			List<String> flags) {}
+
+	record Result(ScreeningInput input, List<Selection> selected, Map<String, String> previousExcluded,
+			Map<String, List<String>> commonExclusions, Map<Perspective, List<Ranked>> rankings,
+			Map<Perspective, Map<String, List<String>>> perspectiveExclusions,
+			Map<Perspective, Map<String, Integer>> industryCapSkips) {
+
+		List<String> companyIds() {
+			return selected.stream().map(Selection::companyId).toList();
+		}
+
+		int shortfall() {
+			return TARGET - selected.size();
+		}
+
+		/** Eligible companies left out only because their industry reached the cap in every perspective. */
+		long cappedOut() {
+			var chosen = new HashSet<>(companyIds());
+			return rankings.values().stream().flatMap(List::stream).map(Ranked::companyId)
+					.filter(id -> !chosen.contains(id)).distinct().count();
+		}
+
+		String shortfallReason() {
+			String reason = "Only " + selected.size() + " companies passed the common exclusions and at least one perspective";
+			long capped = cappedOut();
+			return capped == 0 ? reason : reason + " within the per-industry cap; " + capped
+					+ " more are eligible but their industry already has " + PER_INDUSTRY + " in each perspective they qualify for";
+		}
+
+		/** Stored with the weekly plan so selection, exclusions and shortfall stay auditable. */
+		Map<String, Object> record() {
+			Map<String, Object> out = new LinkedHashMap<>();
+			out.put("priceDate", input.priceDate().toString());
+			out.put("asOf", input.asOf().toString());
+			out.put("target", TARGET);
+			out.put("selected", selected.stream().map(s -> {
+				Map<String, Object> row = new LinkedHashMap<>();
+				row.put("companyId", s.companyId());
+				row.put("selectedBy", s.selectedBy());
+				row.put("rank", s.rank());
+				row.put("ranks", s.ranks());
+				row.put("flags", s.flags());
+				return row;
+			}).toList());
+			out.put("previousCandidates", Map.of(
+					"included", selected.stream().filter(s -> "PREVIOUS_CANDIDATE".equals(s.selectedBy()))
+							.map(Selection::companyId).toList(),
+					"excluded", previousExcluded));
+			out.put("eligible", rankings.entrySet().stream().collect(Collectors.toMap(
+					e -> e.getKey().name(), e -> e.getValue().size(), (a, b) -> a, TreeMap::new)));
+			out.put("dataFailed", input.failed().stream().collect(Collectors.toMap(
+					ScreeningInput.Failure::companyId, ScreeningInput.Failure::reason, (a, b) -> a, TreeMap::new)));
+			out.put("commonExclusions", new TreeMap<>(commonExclusions));
+			Map<String, Object> perspective = new LinkedHashMap<>();
+			perspectiveExclusions.forEach((p, reasons) -> perspective.put(p.name(), new TreeMap<>(reasons)));
+			out.put("perspectiveExclusions", perspective);
+			Map<String, Object> capSkips = new LinkedHashMap<>();
+			industryCapSkips.forEach((p, skips) -> capSkips.put(p.name(), new TreeMap<>(skips)));
+			out.put("industryCapSkips", capSkips);
+			if (shortfall() > 0) {
+				out.put("shortfall", Map.of("count", shortfall(), "reason", shortfallReason()));
+			}
+			return out;
+		}
+	}
+
+	private WeeklyScreening() {}
+
+	static Result select(ScreeningInput input, List<String> previousCandidates) {
+		Map<String, Company> companies = new LinkedHashMap<>();
+		input.companies().forEach(c -> companies.put(c.companyId(), c));
+		Map<String, String> failed = new HashMap<>();
+		input.failed().forEach(f -> failed.put(f.companyId(), f.reason()));
+
+		Map<String, List<String>> commonExclusions = new HashMap<>();
+		List<Company> pool = new ArrayList<>();
+		for (Company company : input.companies()) {
+			List<String> reasons = commonExclusions(company);
+			if (reasons.isEmpty()) {
+				pool.add(company);
+			} else {
+				commonExclusions.put(company.companyId(), reasons);
+			}
+		}
+
+		Map<Perspective, Map<String, List<String>>> excluded = new EnumMap<>(Perspective.class);
+		Map<Perspective, List<Ranked>> rankings = new EnumMap<>(Perspective.class);
+		for (Perspective p : Perspective.values()) {
+			excluded.put(p, new HashMap<>());
+		}
+		rankings.put(Perspective.VALUE, value(pool, excluded.get(Perspective.VALUE)));
+		rankings.put(Perspective.QUALITY, quality(pool, excluded.get(Perspective.QUALITY)));
+		rankings.put(Perspective.IMPROVEMENT, improvement(pool, excluded.get(Perspective.IMPROVEMENT)));
+
+		Map<String, Selection> selected = new LinkedHashMap<>();
+		Map<String, String> previousExcluded = new LinkedHashMap<>();
+		for (String companyId : new LinkedHashSet<>(previousCandidates)) {
+			if (selected.size() == TARGET) {
+				previousExcluded.put(companyId, "TARGET_FULL");
+			} else if (failed.containsKey(companyId)) {
+				previousExcluded.put(companyId, "DATA_FAILED: " + failed.get(companyId));
+			} else if (!companies.containsKey(companyId)) {
+				previousExcluded.put(companyId, "NOT_IN_SCREENING_RESPONSE");
+			} else if (commonExclusions.containsKey(companyId)) {
+				previousExcluded.put(companyId, String.join(",", commonExclusions.get(companyId)));
+			} else {
+				selected.put(companyId, new Selection(companyId, "PREVIOUS_CANDIDATE", null,
+						ranks(companyId, rankings), flags(companyId, rankings)));
+			}
+		}
+
+		// Round-robin over the three perspectives keeps the remaining slots as even as possible.
+		// A perspective that runs out of eligible companies leaves its turns to the others.
+		Map<Perspective, Integer> cursor = new EnumMap<>(Perspective.class);
+		Map<Perspective, Map<String, Integer>> perIndustry = new EnumMap<>(Perspective.class);
+		Map<Perspective, Map<String, Integer>> capSkips = new EnumMap<>(Perspective.class);
+		for (Perspective p : Perspective.values()) {
+			perIndustry.put(p, new HashMap<>());
+			capSkips.put(p, new HashMap<>());
+		}
+		boolean progressed = true;
+		while (selected.size() < TARGET && progressed) {
+			progressed = false;
+			for (Perspective p : Perspective.values()) {
+				if (selected.size() == TARGET) {
+					break;
+				}
+				List<Ranked> ranked = rankings.get(p);
+				int i = cursor.getOrDefault(p, 0);
+				while (i < ranked.size()) {
+					Ranked next = ranked.get(i++);
+					if (selected.containsKey(next.companyId())) {
+						continue;
+					}
+					int used = perIndustry.get(p).getOrDefault(next.industry(), 0);
+					if (used >= PER_INDUSTRY) {
+						capSkips.get(p).merge(next.industry(), 1, Integer::sum);
+						continue;
+					}
+					perIndustry.get(p).put(next.industry(), used + 1);
+					selected.put(next.companyId(), new Selection(next.companyId(), p.name(), i,
+							ranks(next.companyId(), rankings), flags(next.companyId(), rankings)));
+					progressed = true;
+					break;
+				}
+				cursor.put(p, i);
+			}
+		}
+		return new Result(input, List.copyOf(selected.values()), previousExcluded, commonExclusions, rankings, excluded,
+				capSkips);
+	}
+
+	/** Decision record §12 ①–③. A value that cannot be checked is not treated as passing. */
+	static List<String> commonExclusions(Company c) {
+		List<String> reasons = new ArrayList<>();
+		if (c.zeroVolumeDays5() == null) {
+			reasons.add("TRADING_HALT_UNKNOWN");
+		} else if (c.zeroVolumeDays5() >= 5) {
+			reasons.add("TRADING_HALT_SUSPECTED");
+		}
+		Double years = c.metric("ANNUAL_YEARS");
+		if (years == null) {
+			reasons.add("ANNUAL_YEARS_UNKNOWN");
+		} else if (years < 3) {
+			reasons.add("INSUFFICIENT_ANNUAL_DATA");
+		}
+		Double equity = c.metric("TOTAL_EQUITY");
+		if (equity == null) {
+			reasons.add("TOTAL_EQUITY_UNKNOWN");
+		} else if (equity < 0) {
+			reasons.add("FULL_CAPITAL_IMPAIRMENT");
+		}
+		return reasons;
+	}
+
+	// --- 저평가: 업종 상대 순위(B) + 성장 보정(C), 가치 함정 가드 ---
+
+	private static List<Ranked> value(List<Company> pool, Map<String, List<String>> excluded) {
+		List<Company> eligible = new ArrayList<>();
+		for (Company c : pool) {
+			List<String> reasons = new ArrayList<>();
+			if (c.industryDivision() == null || c.companyType() == null) {
+				reasons.add("MISSING:industry");
+			} else {
+				List<String> required = new ArrayList<>(valuationMetrics(c.companyType()));
+				required.addAll(growthMetrics(c.companyType()));
+				required.add("OPERATING_INCOME");
+				required.add("DECLINED_QUARTERS_4Q");
+				if (!"FINANCIAL".equals(c.companyType())) {
+					required.add("DEBT_RATIO");
+					required.add("DEBT_RATIO_CHANGE");
+				}
+				missing(c, required, reasons);
+				if (reasons.isEmpty()) {
+					boolean cyclical = "CYCLICAL".equals(c.companyType());
+					if (c.metric("OPERATING_INCOME") < 0) {
+						reasons.add("GUARD:OPERATING_LOSS_TTM");
+					}
+					if (c.metric("DECLINED_QUARTERS_4Q") >= (cyclical ? DECLINED_QUARTERS_GUARD_CYCLICAL : DECLINED_QUARTERS_GUARD)) {
+						reasons.add("GUARD:OPERATING_INCOME_DECLINE");
+					}
+					if (!"FINANCIAL".equals(c.companyType()) && debtRatioSurged(c, cyclical)) {
+						reasons.add("GUARD:DEBT_RATIO_SURGE");
+					}
+					for (String multiple : valuationMetrics(c.companyType())) {
+						if (c.metric(multiple) <= 0) {
+							reasons.add("NON_POSITIVE:" + multiple);
+						}
+					}
+				}
+			}
+			record(excluded, c, reasons, eligible);
+		}
+
+		Map<String, Double> cheapness = new HashMap<>();
+		Map<String, String> industryGroups = new HashMap<>();
+		Map<String, List<Company>> byModel = eligible.stream()
+				.collect(Collectors.groupingBy(c -> String.join("+", valuationMetrics(c.companyType())), TreeMap::new, Collectors.toList()));
+		for (List<Company> model : byModel.values()) {
+			Map<String, String> groups = industryGroups(model);
+			industryGroups.putAll(groups);
+			List<String> multiples = valuationMetrics(model.getFirst().companyType());
+			for (String multiple : multiples) {
+				Map<String, Double> overall = percentiles(model, multiple, false);
+				Map<String, List<Company>> byGroup = model.stream()
+						.collect(Collectors.groupingBy(c -> groups.get(c.companyId())));
+				for (List<Company> group : byGroup.values()) {
+					Map<String, Double> inGroup = percentiles(group, multiple, false);
+					for (Company c : group) {
+						double b = (overall.get(c.companyId()) + inGroup.get(c.companyId())) / 2 / multiples.size();
+						cheapness.merge(c.companyId(), b, Double::sum);
+					}
+				}
+			}
+		}
+		Map<String, Double> growth = new HashMap<>();
+		eligible.stream().collect(Collectors.groupingBy(c -> growthMetrics(c.companyType())))
+				.forEach((metrics, group) -> growth.putAll(averagePercentiles(group,
+						metrics.stream().collect(Collectors.toMap(m -> m, m -> true)))));
+
+		return rank(eligible, c -> (cheapness.get(c.companyId()) + growth.get(c.companyId())) / 2,
+				c -> industryGroups.get(c.companyId()),
+				c -> "CYCLICAL".equals(c.companyType()) ? List.of("CYCLICAL") : List.of());
+	}
+
+	static List<String> valuationMetrics(String companyType) {
+		return switch (companyType) {
+			case "FINANCIAL", "HOLDING" -> List.of("PBR");
+			case "CYCLICAL" -> List.of("PER_NORMALIZED_5Y", "PBR");
+			default -> List.of("PER");
+		};
+	}
+
+	/**
+	 * Growth correction (C) stands in for forward PER (§12): revenue growth of the latest quarter together
+	 * with the number of the last 4 quarters whose operating income grew. Financial companies have no
+	 * revenue line and use the improved quarters only.
+	 */
+	static List<String> growthMetrics(String companyType) {
+		return "FINANCIAL".equals(companyType) ? List.of("IMPROVED_QUARTERS_4Q")
+				: List.of("REVENUE_GROWTH_YOY", "IMPROVED_QUARTERS_4Q");
+	}
+
+	/** Debt ratio rose by at least the %p threshold and to at least the multiple of the fiscal year-end ratio. */
+	static boolean debtRatioSurged(Company c, boolean cyclical) {
+		double now = c.metric("DEBT_RATIO");
+		double change = c.metric("DEBT_RATIO_CHANGE");
+		double before = now - change;
+		double points = cyclical ? DEBT_RATIO_SURGE_POINTS_CYCLICAL : DEBT_RATIO_SURGE_POINTS;
+		double multiple = cyclical ? DEBT_RATIO_SURGE_MULTIPLE_CYCLICAL : DEBT_RATIO_SURGE_MULTIPLE;
+		return change >= points && (before <= 0 || now / before >= multiple);
+	}
+
+	/**
+	 * Industry group per company: its DART division when the division has at least 8 peers on the same
+	 * valuation model, otherwise the KSIC section of the small divisions, otherwise the whole model pool.
+	 * The per-industry cap uses the same group.
+	 */
+	static Map<String, String> industryGroups(List<Company> model) {
+		Map<String, Long> perDivision = model.stream()
+				.collect(Collectors.groupingBy(Company::industryDivision, Collectors.counting()));
+		Map<String, Long> perSection = model.stream()
+				.filter(c -> perDivision.get(c.industryDivision()) < MIN_INDUSTRY_GROUP)
+				.collect(Collectors.groupingBy(c -> ksicSection(c.industryDivision()), Collectors.counting()));
+		Map<String, String> groups = new HashMap<>();
+		for (Company c : model) {
+			String division = c.industryDivision();
+			if (perDivision.get(division) >= MIN_INDUSTRY_GROUP) {
+				groups.put(c.companyId(), "D" + division);
+			} else if (perSection.get(ksicSection(division)) >= MIN_INDUSTRY_GROUP) {
+				groups.put(c.companyId(), "S" + ksicSection(division));
+			} else {
+				groups.put(c.companyId(), "ALL");
+			}
+		}
+		return groups;
+	}
+
+	/** KSIC 10th revision: division (중분류) to section (대분류). */
+	static String ksicSection(String division) {
+		int d = Integer.parseInt(division);
+		if (d <= 3) return "A";
+		if (d <= 8) return "B";
+		if (d <= 34) return "C";
+		if (d == 35) return "D";
+		if (d <= 39) return "E";
+		if (d <= 42) return "F";
+		if (d <= 47) return "G";
+		if (d <= 52) return "H";
+		if (d <= 56) return "I";
+		if (d <= 63) return "J";
+		if (d <= 66) return "K";
+		if (d <= 68) return "L";
+		if (d <= 73) return "M";
+		if (d <= 76) return "N";
+		if (d <= 84) return "O";
+		if (d <= 85) return "P";
+		if (d <= 87) return "Q";
+		if (d <= 91) return "R";
+		if (d <= 96) return "S";
+		if (d <= 98) return "T";
+		return "U";
+	}
+
+	// --- 수익성·건전성: 수준 40 : 안정성 30 : 건전성 20 : 현금 질 10 ---
+
+	private static final List<String> ROE_TYPES = List.of("FINANCIAL", "HOLDING");
+
+	private static List<Ranked> quality(List<Company> pool, Map<String, List<String>> excluded) {
+		List<Company> roic = new ArrayList<>();
+		List<Company> roe = new ArrayList<>();
+		for (Company c : pool) {
+			List<String> reasons = new ArrayList<>();
+			if (c.companyType() == null) {
+				reasons.add("MISSING:companyType");
+				record(excluded, c, reasons, roic);
+				continue;
+			}
+			if (ROE_TYPES.contains(c.companyType())) {
+				missing(c, List.of("ROE_5Y_AVG", "NET_INCOME_POSITIVE_YEARS_5Y", "ROE_RANGE_5Y"), reasons);
+				record(excluded, c, reasons, roe);
+				continue;
+			}
+			missing(c, List.of("ROIC_5Y_AVG", "OPERATING_MARGIN_5Y_AVG", "OPERATING_PROFIT_YEARS_5Y",
+					"OPERATING_MARGIN_RANGE_5Y", "CFO_NEGATIVE_LAST2"), reasons);
+			if (reasons.isEmpty()) {
+				if (c.metric("CFO_NEGATIVE_LAST2") >= 2) {
+					reasons.add("GUARD:CFO_NEGATIVE_TWO_YEARS");
+				}
+				Double coverage = c.metric("INTEREST_COVERAGE");
+				if (coverage != null && coverage < 1) {
+					reasons.add("GUARD:INTEREST_COVERAGE_BELOW_1");
+				}
+			}
+			record(excluded, c, reasons, roic);
+		}
+
+		Map<String, Double> scores = new HashMap<>();
+		Map<String, List<String>> flags = new HashMap<>();
+		// ROIC path
+		var level = averagePercentiles(roic, Map.of("ROIC_5Y_AVG", true, "OPERATING_MARGIN_5Y_AVG", true));
+		var stability = averagePercentiles(roic, Map.of("OPERATING_PROFIT_YEARS_5Y", true, "OPERATING_MARGIN_RANGE_5Y", false));
+		var health = averagePercentiles(roic, Map.of("NET_DEBT_TO_EBITDA", false, "INTEREST_COVERAGE", true));
+		var cash = averagePercentiles(roic, Map.of("CFO_TO_NET_INCOME_5Y", true, "FCF_POSITIVE_YEARS_5Y", true));
+		for (Company c : roic) {
+			String id = c.companyId();
+			double weighted = 40 * level.get(id) + 30 * stability.get(id);
+			double weights = 70;
+			List<String> f = new ArrayList<>();
+			if (health.containsKey(id)) {
+				weighted += 20 * health.get(id);
+				weights += 20;
+			} else {
+				f.add("NO_HEALTH_METRIC");
+			}
+			if (cash.containsKey(id)) {
+				weighted += 10 * cash.get(id);
+				weights += 10;
+			} else {
+				f.add("NO_CASH_QUALITY_METRIC");
+			}
+			scores.put(id, weighted / weights);
+			flags.put(id, f);
+		}
+		// ROE path (financial and holding companies, first version)
+		var roeLevel = averagePercentiles(roe, Map.of("ROE_5Y_AVG", true));
+		var roeStability = averagePercentiles(roe, Map.of("NET_INCOME_POSITIVE_YEARS_5Y", true, "ROE_RANGE_5Y", false));
+		for (Company c : roe) {
+			scores.put(c.companyId(), (40 * roeLevel.get(c.companyId()) + 30 * roeStability.get(c.companyId())) / 70);
+			flags.put(c.companyId(), new ArrayList<>(List.of("ROE_PATH")));
+		}
+
+		List<Company> eligible = new ArrayList<>(roic);
+		eligible.addAll(roe);
+		return rank(eligible, c -> scores.get(c.companyId()), c -> null, c -> {
+			List<String> f = new ArrayList<>(flags.get(c.companyId()));
+			Double ratio = c.metric("NET_INCOME_TO_OPERATING_INCOME");
+			// Holding companies book subsidiaries' equity-method income below operating income every year.
+			if (ratio != null && ratio > ONE_OFF_INCOME_RATIO && !"HOLDING".equals(c.companyType())) {
+				f.add("ONE_OFF_INCOME_SUSPECTED");
+			}
+			if ("CYCLICAL".equals(c.companyType())) {
+				f.add("CYCLICAL");
+			}
+			return f;
+		});
+	}
+
+	// --- 실적 개선: 영업이익률 변화·매출 증가율·개선 분기 수, 균등 ---
+
+	private static List<Ranked> improvement(List<Company> pool, Map<String, List<String>> excluded) {
+		List<Company> eligible = new ArrayList<>();
+		for (Company c : pool) {
+			List<String> reasons = new ArrayList<>();
+			missing(c, List.of("OPERATING_MARGIN_CHANGE_YOY", "REVENUE_GROWTH_YOY", "IMPROVED_QUARTERS_4Q",
+					"OPERATING_INCOME", "PROFITABLE_QUARTERS_4Q"), reasons);
+			if (reasons.isEmpty() && c.metric("OPERATING_INCOME") < 0 && c.metric("PROFITABLE_QUARTERS_4Q") < 2) {
+				reasons.add("GUARD:LOSS_WITHOUT_TURNAROUND");
+			}
+			record(excluded, c, reasons, eligible);
+		}
+		var score = averagePercentiles(eligible, Map.of("OPERATING_MARGIN_CHANGE_YOY", true, "REVENUE_GROWTH_YOY", true,
+				"IMPROVED_QUARTERS_4Q", true));
+		return rank(eligible, c -> score.get(c.companyId()), c -> null, c -> {
+			List<String> f = new ArrayList<>();
+			if (c.metric("OPERATING_INCOME") < 0) {
+				f.add("TURNAROUND");
+			}
+			if ("CYCLICAL".equals(c.companyType())) {
+				f.add("CYCLICAL");
+				Double percentile = c.metric("OPERATING_MARGIN_PERCENTILE_5Y");
+				f.add("OPERATING_MARGIN_PERCENTILE_5Y=" + (percentile == null ? "null" : percentile));
+			}
+			return f;
+		});
+	}
+
+	// --- helpers ---
+
+	private static void missing(Company c, List<String> required, List<String> reasons) {
+		for (String metric : required) {
+			if (c.metric(metric) == null) {
+				reasons.add("MISSING:" + metric);
+			}
+		}
+	}
+
+	private static void record(Map<String, List<String>> excluded, Company c, List<String> reasons, List<Company> eligible) {
+		if (reasons.isEmpty()) {
+			eligible.add(c);
+		} else {
+			excluded.put(c.companyId(), List.copyOf(reasons));
+		}
+	}
+
+	/**
+	 * Rank percentile in [0, 1], 1 for the best. Equal values share their average rank. Companies whose
+	 * value is null are left out (the caller decides whether that metric is required).
+	 */
+	static Map<String, Double> percentiles(List<Company> group, String metric, boolean higherIsBetter) {
+		List<Company> present = group.stream().filter(c -> c.metric(metric) != null)
+				.sorted(Comparator.comparingDouble(c -> c.metric(metric))).toList();
+		Map<String, Double> out = new HashMap<>();
+		int n = present.size();
+		int i = 0;
+		while (i < n) {
+			int j = i;
+			double value = present.get(i).metric(metric);
+			while (j + 1 < n && present.get(j + 1).metric(metric) == value) {
+				j++;
+			}
+			double ascending = n == 1 ? 1.0 : (i + j) / 2.0 / (n - 1);
+			double pct = n == 1 ? 1.0 : higherIsBetter ? ascending : 1 - ascending;
+			for (int k = i; k <= j; k++) {
+				out.put(present.get(k).companyId(), pct);
+			}
+			i = j + 1;
+		}
+		return out;
+	}
+
+	/** Mean percentile over the listed metrics that are present. Absent only when none is present. */
+	private static Map<String, Double> averagePercentiles(List<Company> group, Map<String, Boolean> metrics) {
+		Map<String, Double> sum = new HashMap<>();
+		Map<String, Integer> count = new HashMap<>();
+		metrics.forEach((metric, higher) -> percentiles(group, metric, higher).forEach((id, pct) -> {
+			sum.merge(id, pct, Double::sum);
+			count.merge(id, 1, Integer::sum);
+		}));
+		Map<String, Double> out = new HashMap<>();
+		sum.forEach((id, total) -> out.put(id, total / count.get(id)));
+		return out;
+	}
+
+	/** Higher score first; equal scores by companyId ascending (B02 user decision). */
+	private static List<Ranked> rank(List<Company> eligible, Function<Company, Double> score,
+			Function<Company, String> industryGroup, Function<Company, List<String>> flags) {
+		return eligible.stream()
+				.map(c -> new Ranked(c.companyId(), score.apply(c), industryGroup.apply(c),
+						c.industryDivision() == null ? "UNKNOWN" : c.industryDivision(), List.copyOf(flags.apply(c))))
+				.sorted(Comparator.comparingDouble(Ranked::score).reversed().thenComparing(Ranked::companyId))
+				.toList();
+	}
+
+	private static Map<Perspective, Integer> ranks(String companyId, Map<Perspective, List<Ranked>> rankings) {
+		Map<Perspective, Integer> out = new EnumMap<>(Perspective.class);
+		rankings.forEach((p, ranked) -> {
+			for (int i = 0; i < ranked.size(); i++) {
+				if (ranked.get(i).companyId().equals(companyId)) {
+					out.put(p, i + 1);
+					break;
+				}
+			}
+		});
+		return out;
+	}
+
+	private static List<String> flags(String companyId, Map<Perspective, List<Ranked>> rankings) {
+		LinkedHashSet<String> out = new LinkedHashSet<>();
+		rankings.values().forEach(ranked -> ranked.stream().filter(r -> r.companyId().equals(companyId))
+				.forEach(r -> out.addAll(r.flags())));
+		return List.copyOf(out);
+	}
+}
