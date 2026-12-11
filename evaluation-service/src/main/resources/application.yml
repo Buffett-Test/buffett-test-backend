@@ -11,6 +11,12 @@ spring:
   flyway:
     schemas: evaluation
     default-schema: evaluation
+  task:
+    scheduling:
+      pool:
+        # The Sunday run waits for Processor jobs until Tuesday 09:00 KST at the latest; keep a thread free for
+        # other scheduled work such as the Monday 09:00 publication.
+        size: 2
 
 processor:
   url: ${PROCESSOR_URL:http://localhost:8000}
