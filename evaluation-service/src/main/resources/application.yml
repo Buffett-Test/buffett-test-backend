@@ -23,3 +23,9 @@ processor:
 
 data:
   url: ${DATA_URL:http://localhost:8081}
+
+# Private report links (B03-03). The key signs tokens and stays in the environment only; without it no report is
+# issued, while lookup of issued reports still works.
+report:
+  token-key: ${REPORT_TOKEN_KEY:}
+  base-url: ${REPORT_BASE_URL:}

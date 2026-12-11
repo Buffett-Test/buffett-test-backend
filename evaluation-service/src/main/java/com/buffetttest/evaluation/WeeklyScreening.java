@@ -81,9 +81,13 @@ final class WeeklyScreening {
 			out.put("priceDate", input.priceDate().toString());
 			out.put("asOf", input.asOf().toString());
 			out.put("target", TARGET);
+			Map<String, String> names = new LinkedHashMap<>();
+			input.companies().forEach(c -> names.put(c.companyId(), c.name()));
 			out.put("selected", selected.stream().map(s -> {
 				Map<String, Object> row = new LinkedHashMap<>();
 				row.put("companyId", s.companyId());
+				// Shown in the private report (B03-03); the screening response is the only place names come from.
+				row.put("name", names.get(s.companyId()));
 				row.put("selectedBy", s.selectedBy());
 				row.put("rank", s.rank());
 				row.put("ranks", s.ranks());
