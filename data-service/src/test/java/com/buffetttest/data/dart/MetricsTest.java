@@ -158,7 +158,9 @@ class MetricsTest {
 				r("IS", "ifrs-full_IncomeTaxExpenseContinuingOperations", "법인세비용", "25", "30"),
 				r("IS", "ifrs-full_ProfitLossBeforeTax", "법인세비용차감전순이익", "110", "90"),
 				r("BS", "ifrs-full_Equity", "자본총계", "900", "800"),
-				r("CF", "ifrs-full_InterestPaidClassifiedAsOperatingActivities", "이자의 지급", "-10", "-8"));
+				r("CF", "ifrs-full_InterestPaidClassifiedAsOperatingActivities", "이자의 지급", "-10", "-8"),
+				r("CF", "ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "유형자산의 취득", "-40", "-30"),
+				r("CF", "ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities", "무형자산의 취득", "-7", ""));
 		Fin f = Metrics.fin("FY2025", st, "thstrm_amount", "thstrm_amount", "thstrm_amount");
 		assertTrue(f.controlling());
 		assertEquals(80L, f.ni());
@@ -166,9 +168,11 @@ class MetricsTest {
 		assertEquals(25L, f.tax());
 		assertEquals(110L, f.pretax());
 		assertEquals(10L, f.interestPaid());
+		assertEquals(47L, f.capex()); // 유형 40 + 무형 7
 		Fin prior = Metrics.fin("FY2024", st, "frmtrm_amount", "frmtrm_amount", "frmtrm_amount");
 		assertEquals(55L, prior.ni());
 		assertNull(prior.da());
+		assertEquals(30L, prior.capex());
 	}
 
 	@Test
