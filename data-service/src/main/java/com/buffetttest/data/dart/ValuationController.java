@@ -72,9 +72,13 @@ public class ValuationController {
 				Map<String, Object> sections = (Map<String, Object>) v.get("sections");
 				@SuppressWarnings("unchecked")
 				Map<String, Object> val = (Map<String, Object>) sections.get("valuation"), ph = (Map<String, Object>) sections.get("priceHistory");
-				companies.add(obj("companyId", c.get("stockCode"), "name", c.get("name"), "market", c.get("market"),
-						"marketCap", val.get("marketCap"), "zeroVolumeDays5", ph.get("zeroVolumeDays5"),
+				Map<String, Object> row = obj("companyId", c.get("stockCode"), "name", c.get("name"), "market", c.get("market"));
+				// 업종코드·기업 유형: A06 라벨 전까지 DART 업종코드 규칙(결정 기록 20절). 스냅샷에는 넣지 않는다
+				row.putAll(Industry.of(dart, jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?")
+						.param(c.get("stockCode")).query(String.class).single()));
+				row.putAll(obj("marketCap", val.get("marketCap"), "zeroVolumeDays5", ph.get("zeroVolumeDays5"),
 						"screeningMetrics", val.get("screeningMetrics"), "issues", v.get("issues")));
+				companies.add(row);
 			} catch (ResponseStatusException e) {
 				failed.add(obj("companyId", c.get("stockCode"), "name", c.get("name"), "reason", e.getReason()));
 			}
