@@ -148,6 +148,10 @@ class WeeklyEvaluationLiveTest {
 		assertEquals(List.of("PARTIAL", String.valueOf(result.get("batchResult"))),
 				List.of(first.completion(), first.batchResult()));
 		assertNull(first.outcomeIssue());
+		// B03-02: the worker's counts and flags agree with the service's own recomputation; PARTIAL is not publishable.
+		assertEquals(List.of(), first.verificationIssues());
+		assertEquals(List.of(false, false), List.of(first.publishable(), first.normalZeroCandidates()));
+		assertEquals(List.of(false, false), List.of(recorded.publishable(), recorded.normalZeroCandidates()));
 		var firstEntries = store.selectionEntries(selectionId);
 		assertEquals(companies, firstEntries.stream().map(EvaluationBatchStore.SelectionEntryRecord::companyId).toList());
 		for (var entry : firstEntries) {

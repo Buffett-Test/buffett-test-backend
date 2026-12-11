@@ -346,8 +346,20 @@ class EvaluationBatchStore {
 	 * Records the terminal state of a selection attempt once, whether or not it is still current. A completed result
 	 * also stores its batch-level outcome and the final outcome of each entry (see {@link SelectionOutcomes}).
 	 */
-	@Transactional
 	public void recordSelectionResult(String batchId, String selectionId, TerminalResult terminal) {
+		recordSelectionResult(batchId, selectionId, terminal, null);
+	}
+
+	/**
+	 * As above, with the evaluation service's check of a completed result ({@link SelectionVerification}): the
+	 * recomputed publication flags and the issues behind them are stored once with the result.
+	 */
+	@Transactional
+	public void recordSelectionResult(String batchId, String selectionId, TerminalResult terminal,
+			SelectionVerification.Verification verification) {
+		if (verification != null && !"COMPLETED".equals(terminal.status())) {
+			throw new IllegalArgumentException("Only a completed selection result is verified");
+		}
 		String result = terminal.result() == null ? null : json.writeValueAsString(terminal.result());
 		String error = terminal.error() == null ? null : json.writeValueAsString(terminal.error());
 		SelectionOutcomes.Split split = terminal.result() == null ? null
@@ -356,14 +368,21 @@ class EvaluationBatchStore {
 		int updated = jdbc.sql("""
 				UPDATE evaluation_batch_selection
 				SET status = :status, result = CAST(:result AS jsonb), error = CAST(:error AS jsonb), recorded_at = :recordedAt,
-				    completion = :completion, batch_result = :batchResult, outcome_issue = :issue
+				    completion = :completion, batch_result = :batchResult, outcome_issue = :issue,
+				    publishable = :publishable, normal_zero_candidates = :normalZero,
+				    verification_issues = CAST(:verificationIssues AS jsonb)
 				WHERE batch_id = :batch AND selection_id = :selection AND job_id IS NOT NULL AND status IS NULL
 				""").param("batch", batchId).param("selection", selectionId).param("status", terminal.status())
 				.param("result", result, Types.VARCHAR).param("error", error, Types.VARCHAR)
 				.param("recordedAt", terminal.recordedAt())
 				.param("completion", split == null ? null : split.completion(), Types.VARCHAR)
 				.param("batchResult", split == null ? null : split.batchResult(), Types.VARCHAR)
-				.param("issue", split == null ? null : split.issue(), Types.VARCHAR).update();
+				.param("issue", split == null ? null : split.issue(), Types.VARCHAR)
+				.param("publishable", verification == null ? null : verification.publishable(), Types.BOOLEAN)
+				.param("normalZero", verification == null ? null : verification.normalZeroCandidates(), Types.BOOLEAN)
+				.param("verificationIssues", verification == null ? null : json.writeValueAsString(verification.issues()),
+						Types.VARCHAR)
+				.update();
 		if (updated == 1) {
 			if (split != null) {
 				split.outcomes().forEach((companyId, outcome) -> jdbc.sql("""
@@ -389,12 +408,12 @@ class EvaluationBatchStore {
 
 	/**
 	 * The selection that was current at the cutoff, if it completed and was recorded by the cutoff. Superseded
-	 * attempts and results recorded after the cutoff stay in the internal record only. Verification of the result
-	 * is added in B03.
+	 * attempts and results recorded after the cutoff stay in the internal record only. The flags are the
+	 * evaluation service's own check of the result (null for a result recorded without it).
 	 */
 	Optional<RecordedSelection> currentSelectionRecordedBy(String batchId, OffsetDateTime cutoff) {
 		return jdbc.sql("""
-				SELECT selection_id, result, recorded_at FROM evaluation_batch_selection
+				SELECT selection_id, result, recorded_at, publishable, normal_zero_candidates FROM evaluation_batch_selection
 				WHERE batch_id = :batch AND status = 'COMPLETED' AND recorded_at <= :cutoff
 				  AND selection_id = (SELECT selection_id FROM evaluation_batch_selection
 				                      WHERE batch_id = :batch AND began_at <= :cutoff
@@ -402,7 +421,8 @@ class EvaluationBatchStore {
 				""").param("batch", batchId).param("cutoff", cutoff)
 				.query((rs, row) -> new RecordedSelection(rs.getString("selection_id"),
 						json.readValue(rs.getString("result"), new TypeReference<Map<String, Object>>() {}),
-						rs.getObject("recorded_at", OffsetDateTime.class)))
+						rs.getObject("recorded_at", OffsetDateTime.class), rs.getObject("publishable", Boolean.class),
+						rs.getObject("normal_zero_candidates", Boolean.class)))
 				.optional();
 	}
 
@@ -429,6 +449,14 @@ class EvaluationBatchStore {
 				.optional();
 	}
 
+	/** The Large request of one selection attempt as it was sent. */
+	Map<String, Object> selectionRequest(String selectionId) {
+		return jdbc.sql("SELECT request FROM evaluation_batch_selection WHERE selection_id = :selection AND request IS NOT NULL")
+				.param("selection", selectionId).query(String.class).optional()
+				.map(body -> json.readValue(body, new TypeReference<Map<String, Object>>() {}))
+				.orElseThrow(() -> new IllegalStateException("The selection has no stored request"));
+	}
+
 	/** The stored Large result or worker error of one selection attempt, current or superseded. */
 	Optional<TerminalResult> selectionResult(String selectionId) {
 		return jdbc.sql("""
@@ -438,6 +466,10 @@ class EvaluationBatchStore {
 				.query((rs, row) -> terminal(rs.getString("status"), rs.getString("result"), rs.getString("error"),
 						rs.getObject("recorded_at", OffsetDateTime.class)))
 				.optional();
+	}
+
+	private List<String> issues(String body) {
+		return body == null ? null : json.readValue(body, new TypeReference<List<String>>() {});
 	}
 
 	private TerminalResult terminal(String status, String result, String error, OffsetDateTime recordedAt) {
@@ -451,6 +483,7 @@ class EvaluationBatchStore {
 		return jdbc.sql("""
 				SELECT selection.selection_id, selection.job_id, selection.began_at, selection.status,
 				       selection.completion, selection.batch_result, selection.outcome_issue,
+				       selection.publishable, selection.normal_zero_candidates, selection.verification_issues,
 				       selection.recorded_at, selection.selection_id = batch.current_selection_id AS current,
 				       selection.selection_id = (SELECT selection_id FROM evaluation_batch_selection
 				                                 WHERE batch_id = :batch AND began_at <= :cutoff
@@ -465,7 +498,9 @@ class EvaluationBatchStore {
 							rs.getObject("began_at", OffsetDateTime.class), rs.getString("status"), recordedAt,
 							rs.getBoolean("current"), rs.getBoolean("current_at_cutoff"),
 							recordedAt != null && !recordedAt.isAfter(cutoff), rs.getString("completion"),
-							rs.getString("batch_result"), rs.getString("outcome_issue"));
+							rs.getString("batch_result"), rs.getString("outcome_issue"),
+							rs.getObject("publishable", Boolean.class), rs.getObject("normal_zero_candidates", Boolean.class),
+							issues(rs.getString("verification_issues")));
 				}).list();
 	}
 
@@ -500,12 +535,18 @@ class EvaluationBatchStore {
 		}
 	}
 
-	record RecordedSelection(String selectionId, Map<String, Object> result, OffsetDateTime recordedAt) {}
+	/** The flags are the evaluation service's recomputation; null for a result recorded without it. */
+	record RecordedSelection(String selectionId, Map<String, Object> result, OffsetDateTime recordedAt,
+			Boolean publishable, Boolean normalZeroCandidates) {}
 
-	/** Completion and batch result are as the worker reported them; the issue says why entries have no outcome. */
+	/**
+	 * Completion and batch result are as the worker reported them; the outcome issue says why entries have no outcome.
+	 * The flags and verification issues are the evaluation service's own check (null when recorded without it).
+	 */
 	record SelectionAttempt(String selectionId, String jobId, OffsetDateTime beganAt, String status,
 			OffsetDateTime recordedAt, boolean current, boolean currentAtCutoff, boolean recordedByCutoff,
-			String completion, String batchResult, String outcomeIssue) {}
+			String completion, String batchResult, String outcomeIssue, Boolean publishable,
+			Boolean normalZeroCandidates, List<String> verificationIssues) {}
 
 	/** Comparability and time status are the provisional Small assessment, not the final Large outcome. */
 	record SmallAttempt(String companyId, String evaluationId, String jobId, String status, String reviewReason,

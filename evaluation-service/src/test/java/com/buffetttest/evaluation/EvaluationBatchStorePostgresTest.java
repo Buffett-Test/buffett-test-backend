@@ -361,6 +361,48 @@ class EvaluationBatchStorePostgresTest {
 	}
 
 	@Test
+	void theRecomputedFlagsAndIssuesAreStoredOnceWithTheResult() {
+		begin(null, "SEL-1", request("SEL-1"), T0);
+		store.saveSelectionJob(BATCH.batchId(), "SEL-1", "JOB-L1");
+		assertEquals(request("SEL-1"), store.selectionRequest("SEL-1"));
+		assertThrows(IllegalArgumentException.class, () -> store.recordSelectionResult(BATCH.batchId(), "SEL-1",
+				failed(CUTOFF), new SelectionVerification.Verification(false, false, List.of())));
+		var blocked = new SelectionVerification.Verification(false, false, List.of("Large 집계가 기업별 판정과 다름"));
+		store.recordSelectionResult(BATCH.batchId(), "SEL-1", completed("SEL-1", CUTOFF), blocked);
+
+		var attempt = store.selectionHistory(BATCH.batchId(), CUTOFF).getFirst();
+		assertEquals(Arrays.asList(false, false, blocked.issues()),
+				Arrays.asList(attempt.publishable(), attempt.normalZeroCandidates(), attempt.verificationIssues()));
+		var recorded = store.currentSelectionRecordedBy(BATCH.batchId(), CUTOFF).orElseThrow();
+		assertEquals(Arrays.asList(false, false), Arrays.asList(recorded.publishable(), recorded.normalZeroCandidates()));
+
+		String before = rows("evaluation_batch_selection", "true");
+		for (String statement : List.of(
+				"UPDATE evaluation_batch_selection SET publishable = true, verification_issues = '[]' WHERE selection_id = 'SEL-1'",
+				"UPDATE evaluation_batch_selection SET verification_issues = '[]' WHERE selection_id = 'SEL-1'",
+				"UPDATE evaluation_batch_selection SET normal_zero_candidates = NULL WHERE selection_id = 'SEL-1'")) {
+			assertThrows(DataAccessException.class, () -> jdbc.sql(statement).update(), statement);
+		}
+		assertEquals(before, rows("evaluation_batch_selection", "true"));
+
+		// A flag with issues, both flags, or a flag on an unfinished selection never reaches the table.
+		begin("SEL-1", "SEL-2", request("SEL-2"), T0.plusHours(1));
+		for (String statement : List.of(
+				"UPDATE evaluation_batch_selection SET publishable = false, normal_zero_candidates = false, verification_issues = '[]' WHERE selection_id = 'SEL-2'",
+				"UPDATE evaluation_batch_selection SET completion = 'FULL' WHERE selection_id = 'SEL-2'",
+				"""
+				UPDATE evaluation_batch_selection SET status = 'COMPLETED', result = '{}', recorded_at = now(), job_id = 'J',
+				    publishable = true, normal_zero_candidates = false, verification_issues = '["x"]' WHERE selection_id = 'SEL-2'
+				""",
+				"""
+				UPDATE evaluation_batch_selection SET status = 'COMPLETED', result = '{}', recorded_at = now(), job_id = 'J',
+				    publishable = true, normal_zero_candidates = true, verification_issues = '[]' WHERE selection_id = 'SEL-2'
+				""")) {
+			assertThrows(DataAccessException.class, () -> jdbc.sql(statement).update(), statement);
+		}
+	}
+
+	@Test
 	void aLargeResultThatDoesNotMatchItsEntriesIsKeptWithoutCompanyOutcomes() {
 		pinAcknowledged("A", "SN-A", "EV-A", "JOB-A");
 		Map<String, Object> documentA = smallDocument("A", "EV-A", "SN-A", "COMPARABLE");

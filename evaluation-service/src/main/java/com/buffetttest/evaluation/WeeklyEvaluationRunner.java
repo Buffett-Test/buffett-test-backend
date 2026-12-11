@@ -7,6 +7,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -174,7 +175,7 @@ class WeeklyEvaluationRunner {
 	 * way; only {@link EvaluationBatchStore#currentSelectionRecordedBy} decides what counts for publication.
 	 */
 	Optional<EvaluationBatchStore.TerminalResult> recordSelection(EvaluationBatch batch, String selectionId, Instant limit) {
-		store.requireInputs(batch);
+		LocalDate priceDate = store.requireInputs(batch);
 		String jobId = store.acknowledgedSelectionJob(batch.batchId(), selectionId)
 				.orElseThrow(() -> new IllegalStateException("Processor has not acknowledged the selection"));
 		Map<String, Object> job = pollUntilFinished(Map.of(selectionId, jobId), limit).get(selectionId);
@@ -186,7 +187,17 @@ class WeeklyEvaluationRunner {
 			throw new IllegalStateException("Processor result does not match the selection");
 		}
 		var terminal = terminal(job);
-		store.recordSelectionResult(batch.batchId(), selectionId, terminal);
+		SelectionVerification.Verification verification = null;
+		if (terminal.result() != null) {
+			// The cited figures are checked against the snapshots the Small attempts were pinned to.
+			Map<String, Map<String, Object>> snapshots = new HashMap<>();
+			verification = SelectionVerification.verify(store.selectionRequest(selectionId), terminal.result(),
+					snapshotId -> snapshots.computeIfAbsent(snapshotId, id -> weeklySnapshot(id, priceDate)));
+			if (!verification.issues().isEmpty()) {
+				log.warn("Selection {} of {} failed verification: {}", selectionId, batch.batchId(), verification.issues());
+			}
+		}
+		store.recordSelectionResult(batch.batchId(), selectionId, terminal, verification);
 		return Optional.of(terminal);
 	}
 

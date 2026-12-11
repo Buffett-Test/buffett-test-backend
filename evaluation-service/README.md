@@ -89,7 +89,7 @@
 | `COMPLETED`이고 검증 통과 | `COMPLETED` + `evaluation`(Small 결과) |
 | `COMPLETED`이고 검증 실패 | `COMPLETED` + `evaluation: null` + `reviewReason`(Large가 `REVIEW_REQUIRED`로 집계) |
 
-- 검증(`SmallResultCheck`): 기업·평가 ID와 `meta` 일치, 응답 `snapshotId`와 배치에 고정된 스냅샷의 일치, 승인 조건 점검 ID와 배치 승인 목록의 일치, 근거 `references`의 `sourceId`가 `sources[]`에 있고 `path`가 스냅샷 안에서 해석되며 `path`와 같거나 그 상위인 가장 긴 `fieldSources` 키가 그 `sourceId`를 가리키는지(examples README "근거 경로에서 출처 찾기"). 고정 스냅샷을 조회하지 못해도 재검토로 보낸다. 핵심 수치의 값·기간·단위·산식과 가용 시점 대조는 B03-02에서 더한다.
+- 검증(`SmallResultCheck`): 기업·평가 ID와 `meta` 일치, 응답 `snapshotId`와 배치에 고정된 스냅샷의 일치, 승인 조건 점검 ID와 배치 승인 목록의 일치, 근거 `references`의 `sourceId`가 `sources[]`에 있고 `path`가 스냅샷 안에서 해석되며 `path`와 같거나 그 상위인 가장 긴 `fieldSources` 키가 그 `sourceId`를 가리키는지(examples README "근거 경로에서 출처 찾기"). 고정 스냅샷을 조회하지 못해도 재검토로 보낸다. 공통 지표 상태, STRICT 시점 상태, 출처 가용 시점은 B03-02에서 더했다(아래).
 - 항목 순서는 계획의 기업 순서다. 완료한 Small이 하나도 없으면 Large를 부르지 않는다. 수집 중 기업의 Small 시도가 바뀌었으면(복구) 선정을 중단한다.
 - 실행 스레드는 수집 마감까지 대기한다(주간 작업 하나뿐인 스케줄러).
 
@@ -143,7 +143,7 @@
 | 4 | 마감까지 끝나지 않은 Small | `NOT_EVALUATED`(고정 ID 유지) → 배치는 PARTIAL | 계약 v2상 PARTIAL은 게시 대상이 아니다. 그 주 결과를 내부 기록으로만 남길지, 관리자 재선정으로 이어갈지 정해야 한다 | B04 게시 경계, B07 관리자 |
 | 5 | 완료한 Small이 0건 | Large를 부르지 않고 기록만 남긴다 | 선정 결과가 없는 배치를 알림에서 어떻게 다룰지(공지 없음 또는 별도 안내) | B04 |
 | 6 | Large 요청 본문 보존 | **B02-04에서 해결**: 요청 본문 전체와 시작 시각을 저장한다 | — | — |
-| 7 | 근거 검증 범위 | ID·`meta`·스냅샷·승인 조건·근거 경로 연결까지. 값·기간·단위·산식·가용 시점은 미검증 | 미검증 문서도 Large에 전달된다. 게시 전 검산은 B03-02에서 한다 | B03 산식 결정과 함께 |
+| 7 | 근거 검증 범위 | ID·`meta`·스냅샷·승인 조건·근거 경로 연결까지. 값·기간·단위·산식·가용 시점은 미검증 | 미검증 문서도 Large에 전달된다. 게시 전 검산은 B03-02에서 한다 | B03-02에서 해소(아래) |
 | 8 | 스케줄러 스레드 점유 | **2026-12-11 결정: 스케줄러 스레드 2개**(`spring.task.scheduling.pool.size: 2`). 일요일 실행이 Small·Large 결과를 기다리는 동안(최대 화 09:00)에도 다른 예약 작업(월 09:00 게시 등)이 돈다. `SchedulerPoolTest`로 확인 | 기다리는 상태는 메모리에만 있어, 일요일~월요일 사이 평가 서비스가 재시작되면 조회가 이어지지 않고 Large도 보내지 않는다(계획은 이미 점유돼 재실행 안 됨). DB 기준 주기 조회는 일정상 미루고 이 위험을 감수한다. 재시작되면 운영자가 `reselect`로 이어간다 | 재시작 대응은 B07 관리자 경로와 함께 |
 
 ### 그 밖의 연결 대기
@@ -163,7 +163,7 @@
 | Large 기업별 최종 판단 | `evaluation_selection_entry` (신규) | 선정 시작 때 요청 항목 순서대로 기업·`runStatus`·기대 평가 ID·기대 스냅샷 ID·`reviewReason`을 쓴다. 결과를 기록할 때 `verdicts`(CANDIDATE·NOT_APPLICABLE)와 `notCompared`(6개 상태)에서 기업별 `outcome`·사유를 한 번 쓴다. |
 
 - **스냅샷 참조**: 선정 항목의 (기업, 평가 ID, 스냅샷 ID)는 같은 배치의 Small 시도 (기업, 평가 ID, 스냅샷 ID)를 외래 키로 가리킨다. 다른 기업의 시도나 고정되지 않은 스냅샷을 가리키는 선정은 저장되지 않고, 그 선정 시작은 전체가 취소된다.
-- **기업별 판단 분리 조건**(`SelectionOutcomes`): Large 결과가 요청의 모든 기업을 정확히 한 번, 그 항목의 평가 ID로(`notCompared`는 `null` 허용) 다루고 판정·상태와 `completion`·`batchResult`가 계약 값일 때만 기업별 `outcome`을 쓴다. 아니면 원문은 저장하고 `outcome_issue`에 첫 사유를 남기며 기업별 `outcome`은 비워 둔다. 집계·후보 상한·`publishable`·`normalZeroCandidates` 재계산과 핵심 근거 검산은 B03-02에서 한다.
+- **기업별 판단 분리 조건**(`SelectionOutcomes`): Large 결과가 요청의 모든 기업을 정확히 한 번, 그 항목의 평가 ID로(`notCompared`는 `null` 허용) 다루고 판정·상태와 `completion`·`batchResult`가 계약 값일 때만 기업별 `outcome`을 쓴다. 아니면 원문은 저장하고 `outcome_issue`에 첫 사유를 남기며 기업별 `outcome`은 비워 둔다. 집계·후보 상한·`publishable`·`normalZeroCandidates` 재계산과 핵심 근거 검산은 B03-02에서 한다(아래).
 - **불변 이력(DB 트리거)**: 배치·대상·Small 시도·선정·선정 항목은 삭제·`TRUNCATE`할 수 없다. 식별자, 배치 입력, 고정 스냅샷, 선정 요청·시작 시각, 선정 항목의 입력은 바꿀 수 없다. `job_id`와 종료 결과(및 함께 쓰는 잠정 판단·`completion`·`batch_result`·`outcome_issue`, 기업별 `outcome`)는 비어 있을 때 한 번만 쓴다. 움직일 수 있는 값은 현재 시도 포인터(대상의 `evaluation_id`, 배치의 `current_selection_id`)뿐이다. 재평가·재선정은 새 행을 추가한다.
 - **조회**(`EvaluationBatchStore`): `smallHistory`(스냅샷·잠정 판단 포함), `smallResult(evaluationId)`, `selectionHistory`(보고된 `completion`·`batchResult`·`outcome_issue` 포함), `selectionEntries(selectionId)`, `selectionResult(selectionId)`. 이전·현재 시도 모두 조회된다. 외부 API는 B03-03 이후에 정한다.
 
@@ -177,13 +177,58 @@
 - 로컬 격리 연동(`WeeklyEvaluationLiveTest`, 인계받은 버전 아님): 위 B02-03 준비대로 일회용 PostgreSQL 19에 이 작업 트리(main 92860c9 + B03-01)로 빌드한 data-service와 로컬 Processor 601104f(가짜 모델, 런타임 전용 역할)를 붙였다. 2026-W49 배치(005930, 105560, 미수집 999999)에서 Small 기록은 고정 스냅샷 ID와 잠정 판단(`COMPARABLE`·`VERIFIED`)을 가졌다. 첫 선정(`PARTIAL`·`SELECTED`)은 `outcome_issue` 없이 기업별로 CANDIDATE 2곳과 999999의 NOT_EVALUATED(평가·스냅샷 ID 없음)로 나뉘었다. 재선정 뒤에도 첫 선정의 항목·결과는 같았고, 재선정은 자기 항목과 판단을 따로 가졌다. Processor `jobs`는 Small 2건, Large 2건이며 요청 ID가 모두 달랐다.
 - 연동 포함 실행 결과: `:evaluation-service:test :evaluation-service:bootJar --rerun-tasks` 종료 코드 0, 88건 통과, 실패 0, 스킵 0.
 
+## B03-02 핵심 근거·산식·Large 집계와 게시 플래그 검산
+
+기준 architecture `origin/main` e6a3998: 결정 기록 §27(Q1–Q6), 평가 입출력 계약 v2 §5·§6, EvaluationEngine API §2–§4, 스냅샷 스키마 v2 §2. 워커가 보고한 값을 그대로 믿지 않고 평가 서비스가 다시 확인한다. 확인하지 못한 결과는 게시하지 않는다.
+
+### Large 전: Small 결과 검사 추가(`SmallResultCheck`)
+
+B02-03의 ID·스냅샷·승인 조건·근거 경로 검사에 다음을 더했다. 하나라도 어긋나면 그 기업은 `evaluation: null`과 `reviewReason`으로 Large에 가고, Large가 `REVIEW_REQUIRED`로 집계한다.
+
+- **공통 지표**: PER·PBR·ROE·FCF_YIELD가 각각 정확히 한 번 있다. `NOT_AVAILABLE`이면 값이 없고 사유(`method`)가 있다. 아니면 유한한 숫자, 단위(PER·PBR `배`, ROE·FCF `%`), 기간, 근거 ID가 있고 인용한 근거가 근거 목록에 있다.
+- **시점 상태**: 배치는 STRICT이므로 `COMPARABLE`이면 `timeStatus`가 `VERIFIED`여야 한다.
+- **가용 시점**: 근거가 가리키는 출처마다 `versionId`, `availability.method`(`SOURCE_RECORD`·`ARCHIVED_RESPONSE`), 배치 `asOf` 이전의 `availableBy`가 있다. `DERIVED` 출처는 `inputSourceIds`의 모든 입력이 같은 조건을 만족해야 한다.
+
+### Large 후: 선정 결과 검산(`SelectionVerification`)
+
+Large가 `COMPLETED`이면 저장된 선정 요청과 결과를 대조해 두 플래그를 다시 계산한다. 문제가 하나라도 있으면 두 플래그는 `false`다. 자동 재선정은 하지 않고 사유를 기록한다.
+
+| 검사 | 내용 |
+| --- | --- |
+| 기업별 판정 | 요청 항목이 허용하는 판정만 인정한다. `FAILED`·`NOT_EVALUATED` 항목은 같은 상태, 검증하지 못한 문서(`evaluation: null`)는 `REVIEW_REQUIRED`, 판정(CANDIDATE·NOT_APPLICABLE)은 Small이 `COMPARABLE`일 때만, 그 밖에는 Small 비교 상태 그대로 또는 `REVIEW_REQUIRED` |
+| 집계 | 기업별 판정으로 9개 집계를 다시 세어 Large의 `counts`와 비교한다 |
+| 후보 | 0–3곳, `candidates`가 CANDIDATE 판정 기업과 같고 각 평가 ID가 요청과 같다 |
+| 범위·결과 | `failed + notEvaluated + reviewRequired = 0`이면 FULL, 아니면 PARTIAL. 선정 1곳 이상 SELECTED, 비교 1곳 이상 NO_CANDIDATES_AMONG_COMPARED, 아니면 NO_COMPARABLE |
+| 두 플래그 | `publishable` = STRICT·FULL·선정 1–3. `normalZeroCandidates` = STRICT·FULL·비교 ≥1·선정 0·자료 부족 0·판단 보류 0. Large의 값과 다르면 문제로 기록한다 |
+| INVALID_INPUT | 후보·판정·비교 제외가 모두 비어 있고 두 플래그가 `false`인지 본다. 기업별 판정은 없다 |
+| 인용 근거(Q5) | 게시 가능한 결과에서 후보의 `selectionReason`·`priceBasis`가 인용한 `[기업/Exx]`가 검증된 문서에 있고 스냅샷 출처 참조를 가진다 |
+| 인용 수치(Q6, `MetricCheck`) | 후보가 인용한 근거를 `evidenceIds`로 가진 지표만 고정 스냅샷과 비교한다. 기준은 `annualMetrics` 제공값이다. 비율은 %로 바꿔 소수 둘째 자리 반올림 값이 같아야 한다. 기간·단위·범위가 다르면 문제다. 제공값이 `null`이면 같은 구성 항목으로 다시 계산한다(PER·PBR = 시가총액 ÷ FY 지배주주 순이익·기말 자본, ROE = 순이익 ÷ 기초·기말 평균 자본). 다시 계산할 수 없는데 값을 냈으면 문제다. 고정 스냅샷을 조회하지 못해도 문제다 |
+
+- **FCF(Q1)**: data-service가 무형자산 취득을 설비투자에 넣은 뒤(backend PR #17) 산식 문구가 "유형·무형자산 취득"이 되어 비교 대상이 된다. 제공값이 `null`이면 FY 영업현금흐름 − 설비투자를 시가총액으로 나눠 다시 계산한다(음수 허용). 산식에 무형자산이 없는 이전 스냅샷(표본 포함)은 FCF 수치 비교를 건너뛴다.
+- **저장(V6)**: `evaluation_batch_selection`에 `publishable`·`normal_zero_candidates`·`verification_issues`(문자열 배열)를 결과와 함께 한 번 쓴다. 문제가 있는데 플래그가 참이거나 두 플래그가 모두 참이면 DB가 거부한다. 트리거가 세 값도 다시 쓰지 못하게 막는다. B03-02 이전에 기록된 결과는 세 값이 `null`이며 게시 대상이 아니다. V5의 `selection_outcome`·`small_attempt_comparability` 검사는 상태가 비어 있을 때 결과 값을 막지 못했다(검사식이 `NULL`이면 통과). V6에서 `status IS NOT DISTINCT FROM 'COMPLETED'`로 바꿨다.
+- **조회**: `selectionHistory`와 `currentSelectionRecordedBy`가 다시 계산한 두 플래그를 함께 돌려준다. 게시 판단(B04)은 Large의 플래그가 아니라 이 값을 쓴다. `selectionRequest(selectionId)`는 저장한 요청 본문을 돌려준다.
+
+### 검증 (2026-12-11, 기준 7d97984 + 작업 트리)
+
+- `SelectionVerificationTest` 18건(실제 삼성전자 스냅샷): Small 지표 누락·추가·단위·산출 불가 값·없는 근거, STRICT 미검증, 마감 뒤 가용 출처와 `DERIVED` 입력, 일치하는 선정, 정상 0개, 집계·플래그·`batchResult` 불일치, PARTIAL, 실행 상태와 다른 판정, 검증 실패 문서의 판정, 후보 목록 불일치와 4곳, INVALID_INPUT, ROE 10.848 통과·10.86과 비율 값 차단, 인용하지 않은 지표, 기간·범위 차이, 가려진 PER의 재계산(시가총액 4.2e14 → 9.49), 무형자산 없는 FCF 비교 제외와 반영 후 비교·재계산(9.00%), 없는 인용 근거, 스냅샷 조회 실패.
+- `EvaluationBatchStorePostgresTest` 1건 추가(총 12건): 플래그·문제 저장과 조회, 저장 후 수정 3종 거부, 미완료 선정의 플래그·결과 값, 문제가 있는데 참인 플래그, 두 플래그 동시 참을 DB가 거부.
+- `WeeklyEvaluationHistoryTest`: Large 결과 기록이 저장된 요청으로 검산을 거쳐 저장됨. `WeeklyEvaluationLiveTest`: 첫 선정의 검산 문제 0건, PARTIAL이라 두 플래그 `false`.
+- 기존 테스트의 Small 표본(`SmallResultCheckTest.result`)에 공통 지표 네 개(`NOT_AVAILABLE`)를 넣었다. Processor 가짜 모델과 같은 형태다.
+- 실행 결과: 일회용 PostgreSQL 19, 이 작업 트리로 빌드한 data-service, 로컬 Processor 6ae53bf(가짜 모델, 공통 지표 네 개, 런타임 전용 역할)로 `:evaluation-service:test :evaluation-service:bootJar --rerun-tasks` 종료 코드 0, 110건 통과, 실패 0, 스킵 0. Processor `jobs`는 Small 2건, Large 2건, 요청 ID가 모두 달랐다.
+
+### B03-02 미완료·연결 대기
+
+- **실제 모델 출력**: 가짜 모델은 지표를 모두 `NOT_AVAILABLE`로 내고 수치를 인용하지 않으므로 수치 대조는 단위 테스트로만 확인했다. 실제 Small·Large 출력으로 하는 확인은 실 LLM 연동 단계에서 한다.
+- **실제 수집 스냅샷**: 표본 두 개로 확인했다. 표본의 PER·PBR·FCF 제공값은 재배포 제한으로 가려져 있고 시가총액도 없다. 실제 수집 스냅샷의 제공값으로 하는 확인은 A의 인계 뒤 M1과 함께 한다.
+- **범위 문구**: 범위는 앞뒤 공백만 무시하고 정확히 같아야 한다. 프롬프트가 스냅샷의 `scope`를 그대로 옮기도록 되어 있어 이렇게 정했다. 실제 모델이 다르게 쓰면 재검토가 늘어난다.
+
 ## B02 검증 진입점
 
 Backend 루트에서 `.\gradlew.bat :evaluation-service:test :evaluation-service:bootJar`를 사용한다. 루프백 계약 테스트와 배치 조정 테스트는 기본 실행에 포함된다. PostgreSQL 이력 테스트는 별도로 준비한 테스트 전용 `buffett_b02_test`에서만 실행한다. `B02_TEST_JDBC_URL`은 5432보다 큰 포트를 사용하는 `127.0.0.1`의 PostgreSQL URL, `B02_TEST_JDBC_USER`와 `B02_TEST_JDBC_PASSWORD`는 해당 DB에만 접근하는 테스트 자격 증명이다. 실행할 때마다 생성한 스키마에서 Flyway를 적용하고, 테스트를 마치면 그 스키마를 정리한다. 환경 변수가 없으면 이 테스트는 건너뛴다.
 
 ### PostgreSQL 이력 테스트 준비
 
-테스트(`EvaluationBatchStorePostgresTest`)는 접속 전에 대상을 검사한다. 호스트는 `127.0.0.1`(`localhost` 불가), 포트는 5432 초과, DB 이름은 `buffett_b02_test`이어야 하며 URL에 쿼리나 사용자 정보를 넣지 않는다. 조건이 어긋나면 접속하지 않고 실패한다. 공유 DB·운영 DB·Compose 기본값(`localhost:5432/buffett`)은 쓰지 않는다. 스키마와 마이그레이션은 테스트가 실행마다 임의 스키마를 만들어 Flyway(V1–V5)로 적용하고 끝나면 지우므로 따로 준비하지 않는다.
+테스트(`EvaluationBatchStorePostgresTest`)는 접속 전에 대상을 검사한다. 호스트는 `127.0.0.1`(`localhost` 불가), 포트는 5432 초과, DB 이름은 `buffett_b02_test`이어야 하며 URL에 쿼리나 사용자 정보를 넣지 않는다. 조건이 어긋나면 접속하지 않고 실패한다. 공유 DB·운영 DB·Compose 기본값(`localhost:5432/buffett`)은 쓰지 않는다. 스키마와 마이그레이션은 테스트가 실행마다 임의 스키마를 만들어 Flyway(V1–V6)로 적용하고 끝나면 지우므로 따로 준비하지 않는다.
 
 Backend 루트의 PowerShell에서 일회용 컨테이너로 실행한다. 비밀번호는 실행할 때마다 만들고 파일이나 기록에 남기지 않는다.
 

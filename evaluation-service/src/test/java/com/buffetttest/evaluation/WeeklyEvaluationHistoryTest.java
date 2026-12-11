@@ -126,7 +126,15 @@ class WeeklyEvaluationHistoryTest {
 	@Test
 	void aLargeResultStoredAfterTheCutoffIsRecordedWithItsTime() {
 		when(store.acknowledgedSelectionJob("2026-W49", "SEL-1")).thenReturn(Optional.of("JOB-L"));
-		var large = Map.<String, Object>of("selectionId", "SEL-1", "meta", meta());
+		// One company, not compared: Large's own counts and flags are checked before the result is stored.
+		when(store.selectionRequest("SEL-1")).thenReturn(BATCH.selectionRequest("SEL-1",
+				List.of(new EvaluationBatch.SelectionEntry(SAMSUNG, null, null, RunStatus.NOT_EVALUATED, null, null))));
+		var large = Map.<String, Object>of("selectionId", "SEL-1", "meta", meta(), "completion", "PARTIAL",
+				"batchResult", "NO_COMPARABLE", "publishable", false, "normalZeroCandidates", false,
+				"counts", Map.of("total", 1, "compared", 0, "selected", 0, "dataInsufficient", 0, "judgmentDeferred", 0,
+						"minimumConditionFailed", 0, "failed", 0, "notEvaluated", 1, "reviewRequired", 0),
+				"candidates", List.of(), "verdicts", List.of(),
+				"notCompared", List.of(Map.of("companyId", SAMSUNG, "status", "NOT_EVALUATED", "reason", "fixture")));
 		// Finishes only after Monday 09:00 KST.
 		when(clients.getJob("JOB-L")).thenAnswer(call -> now.get().isAfter(CUTOFF)
 				? Map.of("jobId", "JOB-L", "status", "COMPLETED", "result", large)
@@ -135,7 +143,8 @@ class WeeklyEvaluationHistoryTest {
 		var recorded = runner.recordSelection(plan(), "SEL-1").orElseThrow();
 
 		assertTrue(recorded.recordedAt().toInstant().isAfter(CUTOFF));
-		verify(store).recordSelectionResult("2026-W49", "SEL-1", recorded);
+		verify(store).recordSelectionResult("2026-W49", "SEL-1", recorded,
+				new SelectionVerification.Verification(false, false, List.of()));
 	}
 
 	@Test
@@ -146,7 +155,7 @@ class WeeklyEvaluationHistoryTest {
 		assertTrue(runner.recordSelection(plan(), "SEL-1").isEmpty());
 
 		assertTrue(!now.get().isBefore(CUTOFF.plus(Duration.ofHours(24))));
-		verify(store, never()).recordSelectionResult(anyString(), anyString(), any());
+		verify(store, never()).recordSelectionResult(anyString(), anyString(), any(), any());
 	}
 
 	@Test
@@ -157,7 +166,7 @@ class WeeklyEvaluationHistoryTest {
 
 		assertThrows(IllegalStateException.class, () -> runner.recordSelection(plan(), "SEL-1"));
 
-		verify(store, never()).recordSelectionResult(anyString(), anyString(), any());
+		verify(store, never()).recordSelectionResult(anyString(), anyString(), any(), any());
 	}
 
 	@Test

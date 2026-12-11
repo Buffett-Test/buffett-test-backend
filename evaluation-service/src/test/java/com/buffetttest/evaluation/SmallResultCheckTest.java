@@ -101,6 +101,21 @@ class SmallResultCheckTest {
 		result.put("snapshotId", snapshotId);
 		result.put("comparability", Map.of("status", "COMPARABLE", "timeStatus", "VERIFIED", "conditionChecks", List.of()));
 		result.put("evidence", List.of(Map.of("id", "E01", "references", List.of(refs))));
+		result.put("metrics", SmallResultCheck.METRIC_UNITS.keySet().stream().sorted().map(SmallResultCheckTest::notAvailable)
+				.toList());
 		return result;
+	}
+
+	static Map<String, Object> notAvailable(String name) {
+		Map<String, Object> metric = new HashMap<>();
+		metric.put("name", name);
+		metric.put("value", null);
+		metric.put("period", null);
+		metric.put("unit", null);
+		metric.put("scope", null);
+		metric.put("valueType", "NOT_AVAILABLE");
+		metric.put("method", "산출 근거 없음");
+		metric.put("evidenceIds", List.of());
+		return metric;
 	}
 }
