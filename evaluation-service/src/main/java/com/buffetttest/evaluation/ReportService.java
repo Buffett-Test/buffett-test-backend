@@ -77,6 +77,30 @@ class ReportService {
 				.orElseThrow(() -> new IllegalStateException("The report of " + selection.selectionId() + " was not stored"));
 	}
 
+	/**
+	 * The publication request for the batch at the cutoff (architecture examples §3): candidates with the report link
+	 * for a selection verified as publishable (issuing the report if needed), a link-free notice for a verified normal
+	 * zero-candidate week, and nothing for every other result, which is held. Sending, duplicate prevention and the
+	 * unknown state belong to the publication step.
+	 */
+	Optional<Map<String, Object>> publication(String batchId, OffsetDateTime cutoff) {
+		Optional<EvaluationBatchStore.RecordedSelection> found = store.currentSelectionRecordedBy(batchId, cutoff);
+		if (found.isEmpty()) {
+			return Optional.empty();
+		}
+		EvaluationBatchStore.RecordedSelection selection = found.get();
+		if (Boolean.TRUE.equals(selection.publishable())) {
+			Issued issued = issue(batchId, cutoff);
+			Map<String, Object> report = reports.body(issued.reportId()).orElseThrow();
+			return Optional.of(PublicationRequest.candidates(issued.selectionId(), issued.reportUrl(), report));
+		}
+		if (Boolean.TRUE.equals(selection.normalZeroCandidates())) {
+			Object asOf = selection.result().get("meta") instanceof Map<?, ?> meta ? meta.get("asOf") : null;
+			return Optional.of(PublicationRequest.noCandidates(selection.selectionId(), asOf));
+		}
+		return Optional.empty();
+	}
+
 	Optional<Map<String, Object>> lookup(String token) {
 		return ReportTokens.wellFormed(token) ? reports.liveBody(ReportTokens.hash(token)) : Optional.empty();
 	}

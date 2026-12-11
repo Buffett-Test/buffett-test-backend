@@ -1,6 +1,8 @@
 package com.buffetttest.evaluation;
 
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,17 +55,30 @@ class ReportStore {
 				.query(this::record).list();
 	}
 
-	/** The frozen body and issue time of a live report, by token hash. */
+	/** The frozen body and issue time (KST) of a live report, by token hash. */
 	Optional<Map<String, Object>> liveBody(byte[] tokenHash) {
 		return jdbc.sql("SELECT report, issued_at FROM evaluation_report WHERE token_hash = :hash AND revoked_at IS NULL")
-				.param("hash", tokenHash)
-				.query((rs, row) -> {
-					Map<String, Object> body = new LinkedHashMap<>(
-							json.readValue(rs.getString("report"), new TypeReference<Map<String, Object>>() {}));
-					body.put("issuedAt", rs.getObject("issued_at", OffsetDateTime.class).toString());
-					return body;
-				}).optional();
+				.param("hash", tokenHash).query(this::bodyRow).optional();
 	}
+
+	/** The frozen body and issue time (KST) of a report, live or revoked. */
+	Optional<Map<String, Object>> body(String reportId) {
+		return jdbc.sql("SELECT report, issued_at FROM evaluation_report WHERE report_id = :report")
+				.param("report", reportId).query(this::bodyRow).optional();
+	}
+
+	private Map<String, Object> bodyRow(java.sql.ResultSet rs, int row) throws java.sql.SQLException {
+		Map<String, Object> body = new LinkedHashMap<>(
+				json.readValue(rs.getString("report"), new TypeReference<Map<String, Object>>() {}));
+		body.put("issuedAt", kst(rs.getObject("issued_at", OffsetDateTime.class)));
+		return body;
+	}
+
+	static String kst(OffsetDateTime at) {
+		return at.atZoneSameInstant(KST).toOffsetDateTime().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
+	}
+
+	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
 	/** False when the report is unknown or already revoked. */
 	boolean revoke(String reportId, String reason, OffsetDateTime at) {
