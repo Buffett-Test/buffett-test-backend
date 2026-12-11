@@ -87,7 +87,7 @@ class WeeklyEvaluationSelectionTest {
 		assertTrue(rows.get(0).path("reviewReason").isMissingNode());
 		assertEntry(rows.get(1), KB, "EV-K", KB_SNAPSHOT, "COMPLETED");
 		var calls = inOrder(store, clients);
-		calls.verify(store).beginSelection(eq("2026-W49"), eq(null), eq(start.selectionId()), anyMap());
+		calls.verify(store).beginSelection(eq("2026-W49"), eq(null), eq(start.selectionId()), anyMap(), any());
 		calls.verify(clients).submitSelection(anyMap());
 		calls.verify(store).saveSelectionJob("2026-W49", start.selectionId(), "JOB-large");
 	}
@@ -169,7 +169,7 @@ class WeeklyEvaluationSelectionTest {
 
 		assertTrue(runner.selectAfterSmall(plan("A", "C"), submissions("C", "JOB-C")).isEmpty());
 
-		verify(store, never()).beginSelection(anyString(), any(), anyString(), anyMap());
+		verify(store, never()).beginSelection(anyString(), any(), anyString(), anyMap(), any());
 		verify(clients, never()).submitSelection(anyMap());
 	}
 
@@ -192,6 +192,9 @@ class WeeklyEvaluationSelectionTest {
 	}
 
 	private static Map<String, Object> job(String jobId, String status, Map<String, Object> result) {
+		if ("FAILED".equals(status)) {
+			return Map.of("jobId", jobId, "status", status, "error", Map.of("code", "LLM_UNAVAILABLE", "message", "fixture"));
+		}
 		return result == null ? Map.of("jobId", jobId, "status", status)
 				: Map.of("jobId", jobId, "status", status, "result", result);
 	}

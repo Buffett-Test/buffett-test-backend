@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -103,7 +104,7 @@ class WeeklyEvaluationRunnerTest {
 	void recoveryUsesANewEvaluationIdAndTheSameSnapshotAfterConfirmedFailure() {
 		when(store.requireInputs(BATCH)).thenReturn(PRICE_DATE);
 		when(store.smallTarget(BATCH_ID, "A")).thenReturn(new SmallTarget("SN-A", "EV-old", "JOB-old"));
-		when(clients.getJob("JOB-old")).thenReturn(Map.of("status", "FAILED"));
+		when(clients.getJob("JOB-old")).thenReturn(Map.of("status", "FAILED", "error", Map.of("code", "LLM_RESULT_LOST")));
 		when(clients.getSnapshot("SN-A")).thenReturn(SNAPSHOT);
 		when(clients.submitSmall(eq(BATCH), eq("A"), anyString(), eq("SN-A"), eq(SNAPSHOT))).thenReturn("JOB-new");
 
@@ -137,7 +138,7 @@ class WeeklyEvaluationRunnerTest {
 		assertEquals("JOB-large", runner.submitSelection(BATCH, "SEL-prior", "SEL-new", entries));
 
 		InOrder calls = inOrder(store, clients);
-		calls.verify(store).beginSelection(BATCH_ID, "SEL-prior", "SEL-new", payload);
+		calls.verify(store).beginSelection(eq(BATCH_ID), eq("SEL-prior"), eq("SEL-new"), eq(payload), any());
 		calls.verify(clients).submitSelection(payload);
 		calls.verify(store).saveSelectionJob(BATCH_ID, "SEL-new", "JOB-large");
 	}

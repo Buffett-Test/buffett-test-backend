@@ -104,6 +104,23 @@
 
 위 PostgreSQL 이력 테스트의 일회용 컨테이너에 `data_b02_live`와 `processor_b02_live` DB를 더 만든다. Processor DB에는 `V001__processor_jobs.sql`과 런타임 전용 역할의 권한(Processor README)을 적용한다. data-service bootJar를 `SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:55432/data_b02_live?currentSchema=data`, `SERVER_ADDRESS=127.0.0.1`, `SERVER_PORT=18081`로 실행한다. 기동 후 두 표본을 `data.snapshot`에 넣는다. 실제 수집 스냅샷을 받으면 표본 대신 그것을 쓴다. Processor는 `PROCESSOR_DATABASE_URL`(런타임 역할)로 `uvicorn main:app --host 127.0.0.1 --port 18000`을 실행한다. `B02_LIVE_DATA_URL=http://127.0.0.1:18081`, `B02_LIVE_PROCESSOR_URL=http://127.0.0.1:18000`과 위 `B02_TEST_JDBC_*`를 설정하고 같은 Gradle 명령을 실행한다. 두 URL은 `127.0.0.1`만 허용한다.
 
+## B02-04 첫 스냅샷 보존, 새 평가·선정 ID, 내부 기록
+
+- **첫 스냅샷 보존**: 첫 Small 접수에 쓴 `snapshotId`를 기업별로 고정한다(`pinSmall`, B02-01). 복구와 재선정도 같은 스냅샷을 쓴다.
+- **새 평가 ID**: `recoverSmall`은 현재 Small 작업이 `FAILED`인 것을 Processor에서 확인한 뒤에만 복구한다. 실패한 시도의 오류를 먼저 기록하고, 새 `evaluationId`로 같은 스냅샷에서 다시 접수한다.
+- **새 선정 ID**: `reselect`는 같은 배치에서 계획 기업, 고정 스냅샷, 기업별 현재 Small 시도로 Large 항목을 다시 만든다. 기대 선정 ID를 넘겨 새 `selectionId`로 접수하고, 현재 선정 포인터는 compare-and-set으로만 바뀐다. Small 작업은 한 번만 조회하고 끝나지 않은 기업은 `NOT_EVALUATED`다. 호출 경로(관리자 API 등)는 B07에서 정한다.
+- **내부 기록(V4)**: Small·Large 시도마다 종료 상태(`COMPLETED`+결과 또는 `FAILED`+오류), Small의 `reviewReason`, 저장 시각(`recorded_at`)을 한 번만 쓴다. 같은 상태를 다시 쓰면 무시하고, 다른 상태로 덮어쓰려 하면 거부한다. Large 요청 본문 전체(`request`)와 시작 시각(`began_at`)도 저장한다. 대체된 이전 시도의 늦은 결과도 같은 방식으로 기록한다.
+- **정시 판정**: `currentSelectionRecordedBy(batchId, 월 09:00)`는 정시에 현재였던 선정(그 시각까지 시작한 시도 중 가장 늦은 것)이 정시까지 `COMPLETED`로 저장된 경우에만 돌려준다. 정시와 같은 시각에 저장된 결과는 포함한다. 대체된 시도, 정시 이후 저장된 결과, 정시 이후 시작한 재선정은 `selectionHistory`·`smallHistory`의 내부 기록에만 남는다. 결과 검증(B03)과 게시 확정(B04)은 이 판정 위에 더한다.
+- **주간 실행**: Large 접수 뒤 결과를 월 09:00 + `evaluation.late-record-window`(기본 24시간)까지 기다려 기록한다. 정시 뒤 저장되면 로그에 "after the publication cutoff"로 남는다.
+
+### 검증 (2026-12-11, 기준 25b87c4)
+
+- `WeeklyEvaluationHistoryTest` 8건: 수집 중 종료한 Small 기록(완료·재검토 사유·실패, 미완료는 기록 안 함), 복구 순서(실패 확인 → 실패 기록 → 새 ID → 같은 스냅샷 접수), 재선정(계획·현재 시도·새 선정 ID·기대 선정 ID), 정시 이후 Large 결과의 기록 시각, 기록 기간 안에 끝나지 않은 Large, 다른 선정의 결과 거부, 미접수 선정, 종료 결과 형식.
+- `EvaluationBatchStorePostgresTest` 3건 추가(총 7건): Small 결과의 한 번 쓰기와 대체된 시도의 기록, 정시와 같은 시각의 저장 포함 및 정시 뒤 재선정이 정시 판정을 바꾸지 않음, 대체된 시도의 늦은 결과와 정시 1초 뒤 저장된 현재 결과가 모두 정시 판정에서 빠짐.
+- 로컬 격리 연동(`WeeklyEvaluationLiveTest`, 인계받은 버전 아님): B02-03 실행에 이어 두 Small 결과와 Large 결과가 정시 전에 기록되고, 정시 판정이 그 선정을 돌려줬다. 로컬 Processor 7586bd4로 재선정해 새 `selectionId`와 새 Large 작업이 접수·완료됐고, 이전 선정은 `current=false`로 기록에 남았다. Processor `jobs`는 Small 4건, Large 3건이며 모두 요청 ID가 달랐다(중복 작업 없음).
+- 실행 결과: `:evaluation-service:test :evaluation-service:bootJar --rerun-tasks` 종료 코드 0, 81건 통과, 실패 0, 스킵 0.
+- 실제 Processor에서 Small 복구는 관찰하지 못했다. 가짜 모델이 실패를 내지 않기 때문이며, 복구는 단위·PostgreSQL 테스트로만 확인했다.
+
 ## B02 후속 작업: 인계와 결정 대기 (2026-12-11 기준)
 
 홈 서버 구축과 세부 결정은 아직 끝나지 않았다. 아래 항목은 B02 체크를 완료로 판정하거나 기본값을 확정하는 데 필요하다. B02-04와 B03의 로컬 개발·회귀는 이 항목들 없이 진행할 수 있다.
@@ -122,13 +139,16 @@
 | --- | --- | --- | --- | --- |
 | 1 | Small 수집 마감 | 월요일 09:00 − `evaluation.large-margin`(3시간) = 월 06:00 KST | 실제 모델의 Small·Large 소요 시간에 맞춰 조정. 짧으면 미완료 기업이 `NOT_EVALUATED`가 되어 PARTIAL로 게시가 막힌다 | 실제 모델(Q02) 확정 뒤 Processor 담당 |
 | 2 | Small 조회 간격 | `evaluation.small-poll-interval` 10초 | 운영 부하만 바뀐다 | 홈 서버 구성 뒤 |
-| 3 | 접수 응답이 없던 Small | 다시 제출하지 않고 `NOT_EVALUATED` | 같은 `evaluationId` 재제출은 Processor가 기존 작업을 돌려주므로 안전하다. 재확인하도록 바꾸면 PARTIAL이 줄어든다 | B02-04 복구 설계 때 |
+| 3 | 접수 응답이 없던 Small | 다시 제출하지 않고 `NOT_EVALUATED`(B02-04에서도 유지) | 같은 `evaluationId` 재제출은 Processor가 기존 작업을 돌려주므로 중복 작업은 생기지 않는다. 다만 "결과가 불명확한 외부 처리는 상태 확인 전 다시 제출하지 않는다"는 원칙과 맞춰야 해서 팀 결정으로 남긴다 | 팀 결정, B07 관리자 |
 | 4 | 마감까지 끝나지 않은 Small | `NOT_EVALUATED`(고정 ID 유지) → 배치는 PARTIAL | 계약 v2상 PARTIAL은 게시 대상이 아니다. 그 주 결과를 내부 기록으로만 남길지, 관리자 재선정으로 이어갈지 정해야 한다 | B04 게시 경계, B07 관리자 |
 | 5 | 완료한 Small이 0건 | Large를 부르지 않고 기록만 남긴다 | 선정 결과가 없는 배치를 알림에서 어떻게 다룰지(공지 없음 또는 별도 안내) | B04 |
-| 6 | Large 요청 본문 보존 | 해시와 `jobId`만 저장 | 항목별 상태·`reviewReason`을 이력으로 조회하려면 본문 저장이 필요하다 | B02-04·B03-01 이력 설계 |
+| 6 | Large 요청 본문 보존 | **B02-04에서 해결**: 요청 본문 전체와 시작 시각을 저장한다 | — | — |
 | 7 | 근거 검증 범위 | ID·`meta`·스냅샷·승인 조건·근거 경로 연결까지. 값·기간·단위·산식·가용 시점은 미검증 | 미검증 문서도 Large에 전달된다. 게시 전 검산은 B03-02에서 한다 | B03 산식 결정과 함께 |
+| 8 | 스케줄러 스레드 점유 | **2026-12-11 결정: 스케줄러 스레드 2개**(`spring.task.scheduling.pool.size: 2`). 일요일 실행이 Small·Large 결과를 기다리는 동안(최대 화 09:00)에도 다른 예약 작업(월 09:00 게시 등)이 돈다. `SchedulerPoolTest`로 확인 | 기다리는 상태는 메모리에만 있어, 일요일~월요일 사이 평가 서비스가 재시작되면 조회가 이어지지 않고 Large도 보내지 않는다(계획은 이미 점유돼 재실행 안 됨). DB 기준 주기 조회는 일정상 미루고 이 위험을 감수한다. 재시작되면 운영자가 `reselect`로 이어간다 | 재시작 대응은 B07 관리자 경로와 함께 |
 
 ### 그 밖의 연결 대기
+
+- **Small 병렬 실행(Processor)**: 평가 서비스는 Small을 동시에 접수·조회하지만, Processor가 작업을 한 건씩 실행해 30건이 차례로 처리됐다. 2026-12-11에 Processor 쪽을 동시 최대 5건(`PROCESSOR_CONCURRENCY`, 1~5)으로 바꾸고 검증했다. 홈 서버에 반영하려면 Processor 인계(위 2번)에 이 버전이 포함돼야 한다. 실제 모델의 호출 한도를 확인한 뒤 값을 조정한다.
 
 - **Large 결과의 검증·저장**: 이 단계는 접수와 `jobId` 저장까지다. 집계 재계산·저장·게시 판단은 B03·B04에서 한다.
 
@@ -138,7 +158,7 @@ Backend 루트에서 `.\gradlew.bat :evaluation-service:test :evaluation-service
 
 ### PostgreSQL 이력 테스트 준비
 
-테스트(`EvaluationBatchStorePostgresTest`)는 접속 전에 대상을 검사한다. 호스트는 `127.0.0.1`(`localhost` 불가), 포트는 5432 초과, DB 이름은 `buffett_b02_test`이어야 하며 URL에 쿼리나 사용자 정보를 넣지 않는다. 조건이 어긋나면 접속하지 않고 실패한다. 공유 DB·운영 DB·Compose 기본값(`localhost:5432/buffett`)은 쓰지 않는다. 스키마와 마이그레이션은 테스트가 실행마다 임의 스키마를 만들어 Flyway(V1–V3)로 적용하고 끝나면 지우므로 따로 준비하지 않는다.
+테스트(`EvaluationBatchStorePostgresTest`)는 접속 전에 대상을 검사한다. 호스트는 `127.0.0.1`(`localhost` 불가), 포트는 5432 초과, DB 이름은 `buffett_b02_test`이어야 하며 URL에 쿼리나 사용자 정보를 넣지 않는다. 조건이 어긋나면 접속하지 않고 실패한다. 공유 DB·운영 DB·Compose 기본값(`localhost:5432/buffett`)은 쓰지 않는다. 스키마와 마이그레이션은 테스트가 실행마다 임의 스키마를 만들어 Flyway(V1–V4)로 적용하고 끝나면 지우므로 따로 준비하지 않는다.
 
 Backend 루트의 PowerShell에서 일회용 컨테이너로 실행한다. 비밀번호는 실행할 때마다 만들고 파일이나 기록에 남기지 않는다.
 
@@ -159,4 +179,4 @@ Remove-Item Env:B02_TEST_JDBC_URL, Env:B02_TEST_JDBC_USER, Env:B02_TEST_JDBC_PAS
 
 - 이미지는 Compose와 같은 `postgres:19`다. 55432가 사용 중이면 5432보다 큰 다른 포트로 바꾸고 URL도 함께 바꾼다.
 - `--rerun-tasks`로 이전 결과의 재사용을 막는다.
-- 실행 여부는 `build/test-results/test/TEST-com.buffetttest.evaluation.EvaluationBatchStorePostgresTest.xml`의 `tests="4" skipped="0" failures="0"`로 확인한다. 건너뛰었다면 DB 테스트가 실행되지 않은 것이다.
+- 실행 여부는 `build/test-results/test/TEST-com.buffetttest.evaluation.EvaluationBatchStorePostgresTest.xml`의 `tests="7" skipped="0" failures="0"`로 확인한다. 건너뛰었다면 DB 테스트가 실행되지 않은 것이다.

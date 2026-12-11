@@ -4,6 +4,8 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,22 +37,31 @@ class WeeklyEvaluationRunner {
 	private final Sleeper sleeper;
 	private final Duration pollInterval;
 	private final Duration largeMargin;
+	private final Duration lateRecordWindow;
 
 	@Autowired
 	WeeklyEvaluationRunner(EvaluationBatchStore store, EvaluationClients clients,
 			@Value("${evaluation.small-poll-interval:PT10S}") Duration pollInterval,
-			@Value("${evaluation.large-margin:PT3H}") Duration largeMargin) {
-		this(store, clients, Clock.systemUTC(), duration -> Thread.sleep(duration), pollInterval, largeMargin);
+			@Value("${evaluation.large-margin:PT3H}") Duration largeMargin,
+			@Value("${evaluation.late-record-window:PT24H}") Duration lateRecordWindow) {
+		this(store, clients, Clock.systemUTC(), duration -> Thread.sleep(duration), pollInterval, largeMargin,
+				lateRecordWindow);
 	}
 
 	WeeklyEvaluationRunner(EvaluationBatchStore store, EvaluationClients clients) {
-		this(store, clients, Clock.systemUTC(), duration -> Thread.sleep(duration), Duration.ofSeconds(10), Duration.ofHours(3));
+		this(store, clients, Clock.systemUTC(), duration -> Thread.sleep(duration), Duration.ofSeconds(10), Duration.ofHours(3),
+				Duration.ofHours(24));
 	}
 
 	WeeklyEvaluationRunner(EvaluationBatchStore store, EvaluationClients clients, Clock clock, Sleeper sleeper,
 			Duration pollInterval, Duration largeMargin) {
-		if (pollInterval.isNegative() || pollInterval.isZero() || largeMargin.isNegative()) {
-			throw new IllegalArgumentException("Small polling needs a positive interval and a non-negative Large margin");
+		this(store, clients, clock, sleeper, pollInterval, largeMargin, Duration.ofHours(24));
+	}
+
+	WeeklyEvaluationRunner(EvaluationBatchStore store, EvaluationClients clients, Clock clock, Sleeper sleeper,
+			Duration pollInterval, Duration largeMargin, Duration lateRecordWindow) {
+		if (pollInterval.isNegative() || pollInterval.isZero() || largeMargin.isNegative() || lateRecordWindow.isNegative()) {
+			throw new IllegalArgumentException("Polling needs a positive interval and non-negative margins");
 		}
 		this.store = store;
 		this.clients = clients;
@@ -58,6 +69,7 @@ class WeeklyEvaluationRunner {
 		this.sleeper = sleeper;
 		this.pollInterval = pollInterval;
 		this.largeMargin = largeMargin;
+		this.lateRecordWindow = lateRecordWindow;
 	}
 
 	Map<String, Object> prepare(EvaluationBatch batch, WeeklyEvaluationWindow window, LocalDate actualPriceDate,
@@ -123,7 +135,6 @@ class WeeklyEvaluationRunner {
 
 	List<SelectionEntry> collectSmallResults(EvaluationBatch batch, List<String> companyIds,
 			Map<String, SmallSubmission> submissions, Instant deadline) {
-		store.requireInputs(batch);
 		Map<String, String> pending = new LinkedHashMap<>();
 		for (String companyId : companyIds) {
 			SmallSubmission submission = submissions.get(companyId);
@@ -131,6 +142,63 @@ class WeeklyEvaluationRunner {
 				pending.put(companyId, submission.jobId());
 			}
 		}
+		return collect(batch, companyIds, pending, deadline);
+	}
+
+	/**
+	 * Reselection after a Small recovery (EvaluationEngine API §1): the same batch, its plan companies and pinned
+	 * snapshots, the current Small attempt of each company and a new selectionId that replaces the expected one.
+	 * Small jobs are read once; unfinished ones are NOT_EVALUATED.
+	 */
+	Optional<SelectionStart> reselect(EvaluationBatch batch, String expectedSelectionId) {
+		store.requireInputs(batch);
+		List<String> companyIds = store.planCompanies(batch.batchId());
+		Map<String, String> jobs = new LinkedHashMap<>();
+		store.smallTargets(batch.batchId()).forEach((companyId, target) -> {
+			if (target.jobId() != null && companyIds.contains(companyId)) {
+				jobs.put(companyId, target.jobId());
+			}
+		});
+		List<SelectionEntry> entries = collect(batch, companyIds, jobs, clock.instant());
+		if (entries.stream().noneMatch(entry -> entry.runStatus() == RunStatus.COMPLETED)) {
+			return Optional.empty();
+		}
+		String selectionId = "SEL-" + UUID.randomUUID();
+		String jobId = submitSelection(batch, expectedSelectionId, selectionId, entries);
+		return Optional.of(new SelectionStart(selectionId, jobId, entries));
+	}
+
+	/**
+	 * Waits for the Large job of a selection until {@code limit} and records its terminal state with the time it
+	 * was stored. A superseded selection and a result stored after the publication cutoff are recorded the same
+	 * way; only {@link EvaluationBatchStore#currentSelectionRecordedBy} decides what counts for publication.
+	 */
+	Optional<EvaluationBatchStore.TerminalResult> recordSelection(EvaluationBatch batch, String selectionId, Instant limit) {
+		store.requireInputs(batch);
+		String jobId = store.acknowledgedSelectionJob(batch.batchId(), selectionId)
+				.orElseThrow(() -> new IllegalStateException("Processor has not acknowledged the selection"));
+		Map<String, Object> job = pollUntilFinished(Map.of(selectionId, jobId), limit).get(selectionId);
+		if (job == null) {
+			return Optional.empty();
+		}
+		if ("COMPLETED".equals(job.get("status")) && (!(job.get("result") instanceof Map<?, ?> result)
+				|| !selectionId.equals(result.get("selectionId")) || !batch.matchesMeta(result.get("meta")))) {
+			throw new IllegalStateException("Processor result does not match the selection");
+		}
+		var terminal = terminal(job);
+		store.recordSelectionResult(batch.batchId(), selectionId, terminal);
+		return Optional.of(terminal);
+	}
+
+	/** Large result collection for the weekly run: until the publication cutoff plus the late-record window. */
+	Optional<EvaluationBatchStore.TerminalResult> recordSelection(WeeklyEvaluationPlan plan, String selectionId) {
+		return recordSelection(plan.batch(), selectionId,
+				plan.window().publicationCutoff().toInstant().plus(lateRecordWindow));
+	}
+
+	private List<SelectionEntry> collect(EvaluationBatch batch, List<String> companyIds, Map<String, String> pending,
+			Instant deadline) {
+		store.requireInputs(batch);
 		Map<String, Map<String, Object>> finished = pollUntilFinished(pending, deadline);
 		List<SelectionEntry> entries = new ArrayList<>();
 		for (String companyId : companyIds) {
@@ -144,7 +212,12 @@ class WeeklyEvaluationRunner {
 			if (!jobId.equals(target.jobId())) {
 				throw new IllegalStateException("The Small attempt of " + companyId + " changed while collecting results");
 			}
-			entries.add(entry(batch, companyId, target, finished.get(companyId)));
+			Map<String, Object> job = finished.get(companyId);
+			SelectionEntry entry = entry(batch, companyId, target, job);
+			if (job != null) {
+				store.recordSmallResult(target.evaluationId(), terminal(job), entry.reviewReason());
+			}
+			entries.add(entry);
 		}
 		return entries;
 	}
@@ -163,7 +236,7 @@ class WeeklyEvaluationRunner {
 					}
 				} catch (RuntimeException ex) {
 					// The job keeps its unknown state; it is retried until the deadline.
-					log.warn("Small job {} of {} could not be read ({})", job.getValue(), job.getKey(),
+					log.warn("Processor job {} of {} could not be read ({})", job.getValue(), job.getKey(),
 							ex.getClass().getSimpleName());
 				}
 			}
@@ -175,7 +248,7 @@ class WeeklyEvaluationRunner {
 				sleeper.sleep(remaining.compareTo(pollInterval) < 0 ? remaining : pollInterval);
 			} catch (InterruptedException ex) {
 				Thread.currentThread().interrupt();
-				throw new IllegalStateException("Interrupted while waiting for Small jobs", ex);
+				throw new IllegalStateException("Interrupted while waiting for Processor jobs", ex);
 			}
 		}
 	}
@@ -207,10 +280,15 @@ class WeeklyEvaluationRunner {
 	String recoverSmall(EvaluationBatch batch, String companyId, String expectedEvaluationId) {
 		LocalDate priceDate = store.requireInputs(batch);
 		SmallTarget previous = store.smallTarget(batch.batchId(), companyId);
-		if (!previous.evaluationId().equals(expectedEvaluationId) || previous.jobId() == null
-				|| !"FAILED".equals(clients.getJob(previous.jobId()).get("status"))) {
+		if (!previous.evaluationId().equals(expectedEvaluationId) || previous.jobId() == null) {
 			throw new IllegalStateException("Recovery requires confirmation that the current Small job failed");
 		}
+		Map<String, Object> failed = clients.getJob(previous.jobId());
+		if (!"FAILED".equals(failed.get("status"))) {
+			throw new IllegalStateException("Recovery requires confirmation that the current Small job failed");
+		}
+		// The failed attempt stays in the internal record before it is superseded.
+		store.recordSmallResult(previous.evaluationId(), terminal(failed), null);
 		Map<String, Object> snapshot = weeklySnapshot(previous.snapshotId(), priceDate);
 		String newEvaluationId = nextEvaluationId();
 		batch.smallRequest(companyId, newEvaluationId, previous.snapshotId(), snapshot);
@@ -231,7 +309,7 @@ class WeeklyEvaluationRunner {
 				throw new IllegalStateException("Selection entry does not reference the current Small attempt");
 			}
 		}
-		store.beginSelection(batch.batchId(), expectedSelectionId, newSelectionId, request);
+		store.beginSelection(batch.batchId(), expectedSelectionId, newSelectionId, request, now());
 		String existingJobId = store.selectionJobId(batch.batchId(), newSelectionId);
 		if (existingJobId != null) {
 			return existingJobId;
@@ -272,6 +350,17 @@ class WeeklyEvaluationRunner {
 			throw new IllegalStateException("Weekly evaluation requires a v2 snapshot for the registered trading day");
 		}
 		return snapshot;
+	}
+
+	@SuppressWarnings("unchecked")
+	private EvaluationBatchStore.TerminalResult terminal(Map<String, Object> job) {
+		return "COMPLETED".equals(job.get("status"))
+				? new EvaluationBatchStore.TerminalResult("COMPLETED", (Map<String, Object>) job.get("result"), null, now())
+				: new EvaluationBatchStore.TerminalResult("FAILED", null, (Map<String, Object>) job.get("error"), now());
+	}
+
+	private OffsetDateTime now() {
+		return OffsetDateTime.ofInstant(clock.instant(), ZoneOffset.UTC);
 	}
 
 	private static String nextEvaluationId() {

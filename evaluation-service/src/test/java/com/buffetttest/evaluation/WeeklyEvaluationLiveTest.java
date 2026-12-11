@@ -127,6 +127,29 @@ class WeeklyEvaluationLiveTest {
 				selectionId, large.get("jobId"), result.get("completion"), result.get("batchResult"), counts,
 				result.get("notCompared"));
 		assertTrue(BATCH.matchesMeta(result.get("meta")));
+
+		// B02-04: both Small results and the Large result are in the internal record, stored by the cutoff.
+		var smalls = store.smallHistory(BATCH.batchId());
+		assertEquals(2, smalls.size());
+		smalls.forEach(attempt -> assertEquals(List.of("COMPLETED", true), List.of(attempt.status(), attempt.current())));
+		var recorded = store.currentSelectionRecordedBy(BATCH.batchId(), WINDOW.publicationCutoff()).orElseThrow();
+		assertEquals(selectionId, recorded.selectionId());
+		assertEquals(result, recorded.result());
+		System.out.printf("B02-04 live record small=%s selection=%s%n", smalls,
+				store.selectionHistory(BATCH.batchId(), WINDOW.publicationCutoff()));
+
+		// B02-04: reselection on the same batch, pinned snapshots and current Small attempts with a new selectionId.
+		var again = runner.reselect(BATCH, selectionId).orElseThrow();
+		assertTrue(!again.selectionId().equals(selectionId));
+		again.entries().stream().filter(entry -> entry.runStatus() == EvaluationBatch.RunStatus.COMPLETED)
+				.forEach(entry -> assertEquals(PINNED.get(entry.companyId()), entry.expectedSnapshotId()));
+		var reselected = runner.recordSelection(BATCH, again.selectionId(), clock.instant().plusSeconds(30)).orElseThrow();
+		assertEquals("COMPLETED", reselected.status());
+		var history = store.selectionHistory(BATCH.batchId(), WINDOW.publicationCutoff());
+		assertEquals(2, history.size());
+		assertEquals(List.of(false, true), history.stream().map(EvaluationBatchStore.SelectionAttempt::current).toList());
+		assertTrue(!history.get(1).jobId().equals(history.get(0).jobId()));
+		System.out.printf("B02-04 live reselection %s -> %s job=%s%n", selectionId, again.selectionId(), again.jobId());
 	}
 
 	private static String loopback(String name) {

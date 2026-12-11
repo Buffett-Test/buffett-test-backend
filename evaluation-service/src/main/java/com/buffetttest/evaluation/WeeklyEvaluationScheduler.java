@@ -89,6 +89,16 @@ class WeeklyEvaluationScheduler {
 			long review = selection.get().entries().stream().filter(entry -> entry.reviewReason() != null).count();
 			log.info("Weekly evaluation {}: selection {} acknowledged as {} (entries {}, review {})",
 					batchId, selection.get().selectionId(), selection.get().jobId(), counts, review);
+			// Recorded until the cutoff plus the late-record window; a result stored after the cutoff stays internal.
+			var recorded = runner.recordSelection(plan, selection.get().selectionId());
+			if (recorded.isEmpty()) {
+				log.warn("Weekly evaluation {}: selection {} did not finish before the record window closed",
+						batchId, selection.get().selectionId());
+			} else {
+				log.info("Weekly evaluation {}: selection {} recorded as {} at {} ({} the publication cutoff)",
+						batchId, selection.get().selectionId(), recorded.get().status(), recorded.get().recordedAt(),
+						recorded.get().recordedAt().isAfter(plan.window().publicationCutoff()) ? "after" : "by");
+			}
 		} catch (RuntimeException ex) {
 			// Claim stays recorded. A failed response can follow an accepted worker request.
 			log.error("Weekly evaluation {} stopped during dispatch ({})", batchId, ex.getClass().getSimpleName());
