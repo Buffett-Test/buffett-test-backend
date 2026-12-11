@@ -1,6 +1,7 @@
 package com.buffetttest.data.dart;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -16,9 +17,9 @@ import com.buffetttest.data.dart.Metrics.Quarter;
 class MetricsTest {
 
 	// period, revenue, op, ni, eqOwn, equity, liabilities, borrowings, cash, cfo, capex, tax, pretax, da, interestPaid
-	static final Fin FY25 = new Fin("FY2025", true, 1000L, 100L, 80L, 800L, 900L, 450L, 300L, 100L, 120L, 50L, 25L, 100L, 40L, 10L);
-	static final Fin FY24 = new Fin("FY2024", true, 900L, 90L, 60L, 700L, 800L, 400L, 300L, 100L, -10L, 40L, 30L, 100L, null, 10L);
-	static final Fin FY23 = new Fin("FY2023", true, 800L, -10L, -20L, 650L, 750L, 400L, 300L, 50L, -5L, 30L, 5L, -15L, null, 10L);
+	static final Fin FY25 = new Fin("FY2025", true, 1000L, 100L, 80L, 800L, 900L, 450L, 300L, 100L, 120L, 50L, 25L, 100L, 10L);
+	static final Fin FY24 = new Fin("FY2024", true, 900L, 90L, 60L, 700L, 800L, 400L, 300L, 100L, -10L, 40L, 30L, 100L, 10L);
+	static final Fin FY23 = new Fin("FY2023", true, 800L, -10L, -20L, 650L, 750L, 400L, 300L, 50L, -5L, 30L, 5L, -15L, 10L);
 	static final List<Fin> ANNUAL = List.of(FY25, FY24, FY23);
 
 	@SuppressWarnings("unchecked")
@@ -42,8 +43,6 @@ class MetricsTest {
 		assertEquals(d("0.106667"), metric(out, "annualMetrics", "ROE").get("value")); // 80 ÷ (800+700)/2
 		assertEquals(d("0.068182"), metric(out, "annualMetrics", "ROIC").get("value")); // 100×(1−25%) ÷ (900+300−100)
 		assertEquals(d("0.058333"), metric(out, "annualMetrics", "FCF_YIELD").get("value")); // (120−50) ÷ 1200
-		assertEquals(d("1.428571"), metric(out, "annualMetrics", "NET_DEBT_TO_EBITDA").get("value")); // 200 ÷ 140
-		assertEquals(d("10"), metric(out, "annualMetrics", "EV_TO_EBITDA").get("value")); // (1200+200) ÷ 140
 		Map<String, Object> per = metric(out, "annualMetrics", "PER");
 		assertEquals("FY2025", per.get("period"));
 		assertEquals("FY", per.get("periodType"));
@@ -52,23 +51,13 @@ class MetricsTest {
 	}
 
 	@Test
-	void 감가상각비가_없으면_EBITDA_지표는_null과_사유() {
-		Map<String, Object> out = build(FY24, List.of(FY24, FY23), List.of());
-		Map<String, Object> m = metric(out, "annualMetrics", "NET_DEBT_TO_EBITDA");
-		assertNull(m.get("value"));
-		assertTrue(((String) m.get("reason")).contains("감가상각비"));
-		assertNull(metric(out, "annualMetrics", "EV_TO_EBITDA").get("value"));
-	}
-
-	@Test
-	void 감가상각비는_있고_영업이익이_없으면_EBITDA_지표는_null과_사유() {
-		// 금융업처럼 구조화 손익에 영업이익 행이 없는 회사. 예전에는 NPE로 사전 선별 전체가 500이었다
-		Fin noOp = new Fin("FY2025", true, 1000L, null, 80L, 800L, 900L, 450L, 300L, 100L, 120L, 50L, 25L, 100L, 40L, 10L);
-		Map<String, Object> out = build(noOp, List.of(noOp, FY24), List.of());
-		for (String name : new String[] {"NET_DEBT_TO_EBITDA", "EV_TO_EBITDA"}) {
-			Map<String, Object> m = metric(out, "annualMetrics", name);
-			assertNull(m.get("value"));
-			assertTrue(((String) m.get("reason")).contains("영업이익"), name);
+	void 순부채_EBITDA와_EV_EBITDA는_내지_않는다() {
+		// 결정 기록 27절: 금융 제외 320곳 중 280곳이 산출 불가라 공통·선별 지표에서 뺌
+		Map<String, Object> out = build(FY25, ANNUAL, List.of());
+		for (String list : new String[] {"annualMetrics", "screeningMetrics"}) {
+			List<Object> names = ((List<Map<String, Object>>) out.get(list)).stream().map(m -> m.get("name")).toList();
+			assertFalse(names.contains("NET_DEBT_TO_EBITDA"), list);
+			assertFalse(names.contains("EV_TO_EBITDA"), list);
 		}
 	}
 
@@ -82,7 +71,7 @@ class MetricsTest {
 
 	@Test
 	void 최근_4분기_PER은_적자면_null이고_PBR은_최근_분기말_자본() {
-		Fin ttm = new Fin("2025Q4~2026Q3", true, 1100L, -5L, -5L, 600L, 700L, 500L, 300L, 100L, 10L, 5L, 0L, -5L, null, 10L);
+		Fin ttm = new Fin("2025Q4~2026Q3", true, 1100L, -5L, -5L, 600L, 700L, 500L, 300L, 100L, 10L, 5L, 0L, -5L, 10L);
 		Map<String, Object> out = build(ttm, ANNUAL, List.of());
 		Map<String, Object> per = metric(out, "screeningMetrics", "PER");
 		assertNull(per.get("value"));
@@ -134,21 +123,6 @@ class MetricsTest {
 	}
 
 	@Test
-	void 감가상각비는_합계_행이_있으면_그것만_쓰고_없으면_항목을_더한다() {
-		List<Map<String, String>> split = List.of(
-				r("CF", "dart_AdjustmentsForDepreciationExpense", "감가상각비", "100", "90"),
-				r("CF", "ifrs-full_AdjustmentsForAmortisationExpense", "무형자산상각비", "20", "10"),
-				r("CF", "-표준계정코드 미사용-", "사용권자산상각비", "5", "5"),
-				r("CF", "dart_AdjustmentForDecreaseIncreaseInLoansAtAmortisedCost", "상각후원가 측정 대출채권", "999", "999"));
-		assertEquals(125L, Metrics.depreciation(split, "thstrm_amount"));
-		List<Map<String, String>> total = List.of(
-				r("CF", "ifrs-full_AdjustmentsForDepreciationAndAmortisationExpense", "감가상각비 및 상각비", "300", "1"),
-				r("CF", "ifrs-full_AdjustmentsForDepreciationExpense", "감가상각비", "200", "1"));
-		assertEquals(300L, Metrics.depreciation(total, "thstrm_amount"));
-		assertNull(Metrics.depreciation(List.of(r("CF", "x", "조정", "1", "1")), "thstrm_amount"));
-	}
-
-	@Test
 	void 재무제표_행에서_지배주주_값과_세금_이자를_읽는다() {
 		List<Map<String, String>> st = List.of(
 				r("IS", "ifrs-full_Revenue", "매출액", "1000", "900"),
@@ -171,21 +145,20 @@ class MetricsTest {
 		assertEquals(47L, f.capex()); // 유형 40 + 무형 7
 		Fin prior = Metrics.fin("FY2024", st, "frmtrm_amount", "frmtrm_amount", "frmtrm_amount");
 		assertEquals(55L, prior.ni());
-		assertNull(prior.da());
 		assertEquals(30L, prior.capex());
 	}
 
 	@Test
 	void 최근_4분기는_사업연도_더하기_올해_누계_빼기_전년_동기_누계() {
-		Fin fy = new Fin("FY2025", true, 1000L, 100L, 80L, 800L, 900L, 1L, 1L, 1L, 120L, 50L, 25L, 100L, 40L, 10L);
-		Fin cum = new Fin("2026Q3", true, 800L, 90L, 70L, 850L, 950L, 2L, 2L, 2L, 100L, 30L, 20L, 90L, null, 8L);
-		Fin prior = new Fin("2025Q3", true, 700L, 70L, 60L, null, null, null, null, null, 90L, 35L, 15L, 75L, 30L, 7L);
+		Fin fy = new Fin("FY2025", true, 1000L, 100L, 80L, 800L, 900L, 1L, 1L, 1L, 120L, 50L, 25L, 100L, 10L);
+		Fin cum = new Fin("2026Q3", true, 800L, 90L, 70L, 850L, 950L, 2L, 2L, 2L, 100L, 30L, 20L, null, 8L);
+		Fin prior = new Fin("2025Q3", true, 700L, 70L, 60L, null, null, null, null, null, 90L, 35L, 15L, 75L, 7L);
 		Fin t = Metrics.ttm(fy, cum, prior);
 		assertEquals("2025Q4~2026Q3", t.period());
 		assertEquals(1100L, t.revenue());
 		assertEquals(90L, t.ni());
 		assertEquals(850L, t.eqOwn()); // 재무상태는 최근 분기말
-		assertNull(t.da()); // 하나라도 없으면 null
+		assertNull(t.pretax()); // 하나라도 없으면 null
 		assertEquals(fy, Metrics.ttm(fy, null, null)); // 최신이 사업보고서
 	}
 

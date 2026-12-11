@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import java.util.regex.Pattern;
 
 /**
  * 스냅샷 valuation 절의 screeningMetrics(사전 선별용)와 annualMetrics(Small 공통표, 최근 확정 사업연도).
@@ -20,7 +19,7 @@ final class Metrics {
 
 	/** 한 기간의 재무. 손익·현금흐름은 그 기간 값, 재무상태는 기말. ni·eqOwn은 controlling이면 지배주주 귀속 */
 	record Fin(String period, boolean controlling, Long revenue, Long op, Long ni, Long eqOwn, Long equity, Long liabilities,
-			Long borrowings, Long cash, Long cfo, Long capex, Long tax, Long pretax, Long da, Long interestPaid) {}
+			Long borrowings, Long cash, Long cfo, Long capex, Long tax, Long pretax, Long interestPaid) {}
 
 	record Flow(Long revenue, Long op, Long ni) {}
 
@@ -33,30 +32,6 @@ final class Metrics {
 			List.of("법인세비용", "법인세비용(수익)", "법인세수익(비용)"));
 	static final Elements.Account PRETAX = new Elements.Account(List.of("IS", "CIS"), List.of("ifrs-full_ProfitLossBeforeTax"),
 			List.of("법인세비용차감전순이익", "법인세비용차감전순이익(손실)"));
-	private static final Pattern DA_NAME = Pattern.compile("(유형자산|사용권자산|투자부동산)?감가상각비|(무형자산|사용권자산)상각비");
-
-	/**
-	 * 현금흐름표 조정 항목의 감가상각비·상각비. 합계 행이 있으면 그것만, 없으면 항목 합. 없으면 null.
-	 * ponytail: 이름 규칙. 상위 행과 하위 행을 함께 표시하는 회사는 이중 합산될 수 있다
-	 */
-	static Long depreciation(List<Map<String, String>> rows, String field) {
-		Long sum = null;
-		for (Map<String, String> r : rows) {
-			Long v = Elements.num(r.get(field));
-			String id = r.getOrDefault("account_id", "");
-			if (!"CF".equals(r.get("sj_div")) || v == null) {
-				continue;
-			}
-			if (id.endsWith("AdjustmentsForDepreciationAndAmortisationExpense")) {
-				return v;
-			}
-			if (id.endsWith("AdjustmentsForDepreciationExpense") || id.endsWith("AdjustmentsForAmortisationExpense")
-					|| DA_NAME.matcher(r.getOrDefault("account_nm", "").replace(" ", "")).matches()) {
-				sum = (sum == null ? 0 : sum) + v;
-			}
-		}
-		return sum;
-	}
 
 	/** 현금흐름표 이자의 지급(영업·재무 분류 합, 절댓값) */
 	static Long interestPaid(List<Map<String, String>> rows, String field) {
@@ -79,7 +54,7 @@ final class Metrics {
 				niOwn != null ? niOwn : Elements.pick(st, Elements.NI, is), eqOwn != null ? eqOwn : equity, equity,
 				Elements.pick(st, Elements.DEBT, bs), Elements.borrowings(st, bs), Elements.pick(st, Elements.CASH, bs),
 				Elements.pick(st, Elements.CFO, cf), capex, Elements.pick(st, TAX, is),
-				Elements.pick(st, PRETAX, is), depreciation(st, cf), interestPaid(st, cf));
+				Elements.pick(st, PRETAX, is), interestPaid(st, cf));
 	}
 
 	private static Long plus(Long a, Long b, Long c) {
@@ -97,7 +72,7 @@ final class Metrics {
 				plus(fy.op(), cum.op(), prior.op()), plus(fy.ni(), cum.ni(), prior.ni()), cum.eqOwn(), cum.equity(),
 				cum.liabilities(), cum.borrowings(), cum.cash(), plus(fy.cfo(), cum.cfo(), prior.cfo()),
 				plus(fy.capex(), cum.capex(), prior.capex()), plus(fy.tax(), cum.tax(), prior.tax()),
-				plus(fy.pretax(), cum.pretax(), prior.pretax()), plus(fy.da(), cum.da(), prior.da()),
+				plus(fy.pretax(), cum.pretax(), prior.pretax()),
 				plus(fy.interestPaid(), cum.interestPaid(), prior.interestPaid()));
 	}
 
@@ -159,10 +134,6 @@ final class Metrics {
 		return basis + (f.controlling() ? " 지배주주" : " 전체(지배주주 값 없음)");
 	}
 
-	private static Long netDebt(Fin f) {
-		return f.borrowings() == null || f.cash() == null ? null : f.borrowings() - f.cash();
-	}
-
 	private static Long investedCapital(Fin f) {
 		return f.equity() == null || f.borrowings() == null || f.cash() == null ? null : f.equity() + f.borrowings() - f.cash();
 	}
@@ -187,14 +158,6 @@ final class Metrics {
 		return m("PBR", reason == null ? (double) cap / eq : null, period, type, "MULTIPLE", scope, formula, reason);
 	}
 
-	private static Map<String, Object> ebitda(String name, Long numerator, Fin f, String period, String scope, String formula) {
-		Long ebitda = f.op() == null || f.da() == null ? null : f.op() + f.da();
-		String reason = f.da() == null ? "구조화 현금흐름표에 감가상각비 행 없음(주석에만 있는 회사)"
-				: f.op() == null ? "영업이익 값 없음"
-				: numerator == null ? "순차입금 값 없음" : ebitda <= 0 ? "EBITDA 0 이하" : null;
-		return m(name, reason == null ? (double) numerator / ebitda : null, period, "FY", "MULTIPLE", scope, formula, reason);
-	}
-
 	static Map<String, Object> build(long cap, Fin ttm, String latestPeriod, List<Fin> annual, List<Quarter> quarters, String basis) {
 		List<Map<String, Object>> annualMetrics = new ArrayList<>(), screening = new ArrayList<>();
 		Fin fy = annual.isEmpty() ? null : annual.getFirst();
@@ -213,9 +176,6 @@ final class Metrics {
 			Long fcf = fy.cfo() == null || fy.capex() == null ? null : fy.cfo() - fy.capex();
 			annualMetrics.add(m("FCF_YIELD", fcf == null ? null : (double) fcf / cap, p, "FY", "RATIO", basis,
 					"(영업현금흐름 − 유형·무형자산 취득) ÷ 시가총액", "영업현금흐름·유형자산 취득 값 없음"));
-			annualMetrics.add(ebitda("NET_DEBT_TO_EBITDA", netDebt(fy), fy, p, basis, "(차입금·사채 − 현금) ÷ (영업이익 + 감가상각비·상각비)"));
-			Long nd = netDebt(fy);
-			annualMetrics.add(ebitda("EV_TO_EBITDA", nd == null ? null : cap + nd, fy, p, basis, "(시가총액 + 순차입금) ÷ (영업이익 + 감가상각비·상각비)"));
 		}
 
 		// ── screeningMetrics: 최근 4분기·최근 분기말 ──
@@ -238,7 +198,6 @@ final class Metrics {
 		if (fy != null) {
 			screening.add(m("INTEREST_COVERAGE", fy.interestPaid() == null || fy.interestPaid() == 0 ? null : div(fy.op(), Math.abs(fy.interestPaid())),
 					fy.period(), "FY", "MULTIPLE", basis, "영업이익 ÷ 현금흐름표 이자의 지급", "이자 지급 없음 또는 값 없음"));
-			screening.add(ebitda("NET_DEBT_TO_EBITDA", netDebt(fy), fy, fy.period(), basis, "(차입금·사채 − 현금) ÷ (영업이익 + 감가상각비·상각비)"));
 		}
 
 		// 5개 연도: 있는 연도만
