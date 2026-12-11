@@ -97,9 +97,9 @@ final class Labels {
 		return s.replaceAll("\\s+", " ").strip();
 	}
 
-	/** 금융·지주, 라벨 없음, 1위가 기타면 DART 업종코드 규칙 그대로. 나머지는 비중 1위 라벨이 사이클이면 CYCLICAL */
+	/** 일반·사이클만 라벨로 바꾼다(비중 1위 라벨이 사이클이면 CYCLICAL). 그 밖의 유형, 라벨 없음, 1위가 기타면 업종코드 규칙 그대로 */
 	static String companyType(String dartType, List<Map<String, Object>> labels) {
-		if ("FINANCIAL".equals(dartType) || "HOLDING".equals(dartType) || labels.isEmpty() || "기타".equals(labels.getFirst().get("label"))) {
+		if (!"GENERAL".equals(dartType) && !"CYCLICAL".equals(dartType) || labels.isEmpty() || "기타".equals(labels.getFirst().get("label"))) {
 			return dartType;
 		}
 		return CYCLICAL.contains(labels.getFirst().get("label")) ? "CYCLICAL" : "GENERAL";

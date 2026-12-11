@@ -45,9 +45,11 @@ public class ValuationController {
 	private final DartClient dart;
 	private final Krx krx;
 	private final LabelController labels;
+	private final ElementsController elements;
 
-	ValuationController(JdbcClient jdbc, DartClient dart, Krx krx, LabelController labels) {
+	ValuationController(JdbcClient jdbc, DartClient dart, Krx krx, LabelController labels, ElementsController elements) {
 		this.labels = labels;
+		this.elements = elements;
 		this.jdbc = jdbc;
 		this.dart = dart;
 		this.krx = krx;
@@ -78,15 +80,22 @@ public class ValuationController {
 				@SuppressWarnings("unchecked")
 				Map<String, Object> val = (Map<String, Object>) sections.get("valuation");
 				Map<String, Object> row = obj("companyId", c.get("stockCode"), "name", c.get("name"), "market", c.get("market"));
-				// 업종코드·기업 유형: DART 업종코드 규칙(결정 기록 20절). 승인된 A06 라벨이 있으면 기업 유형을 라벨 기준으로 바꾸고
-				// 사업 부문 라벨을 붙인다(결정 기록 25절). 스냅샷에는 넣지 않는다
+				// 업종코드·기업 유형(결정 기록 26절): 업종코드 규칙 → 승인된 A06 라벨로 일반·사이클 보정(25절) → 상장 지분으로 지주.
+				// 스냅샷에는 넣지 않는다
 				String corp = jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?").param(c.get("stockCode")).query(String.class).single();
 				row.putAll(Industry.of(dart, corp));
 				Map<String, Object> label = labels.approved(corp);
-				row.put("segmentLabels", label == null ? null : label.get("segmentLabels"));
-				if (label != null) {
-					row.put("companyType", label.get("companyType"));
+				@SuppressWarnings("unchecked")
+				List<Map<String, Object>> segments = label == null ? null : (List<Map<String, Object>>) label.get("segmentLabels");
+				row.put("segmentLabels", segments);
+				String code = (String) row.get("industryCode"), type = (String) row.get("companyType");
+				if (segments != null) {
+					type = Labels.companyType(type, segments);
 				}
+				Double stakeRatio = code != null && Industry.holdingLike(code, c.get("name"))
+						? stakeRatio(elements.listedHoldings(corp, asOf.atZoneSameInstant(KST).toLocalDate().minusDays(1).format(YMD)), priceDate, (Long) val.get("marketCap"))
+						: null;
+				row.put("companyType", Industry.refine(type, code, c.get("name"), stakeRatio));
 				// 거래정지 판정은 최근 5거래일만 있으면 된다. 5년 구간이 비어 priceHistory가 NOT_FOUND여도 준다(결정 기록 22절)
 				Long zeroVolumeDays5 = PriceHistory.zeroVolumeDays5(krx.history(c.get("stockCode"), trade.minusDays(30), priceDate), priceDate,
 						krx::missingDays);
@@ -234,6 +243,22 @@ public class ValuationController {
 				"basis", obj("consolidation", fs.equals("CFS") ? "CONSOLIDATED" : "SEPARATE", "currency", "KRW", "amountUnit", "WON"),
 				"sources", sources, "fieldSources", fieldSources,
 				"sections", obj("valuation", valuation, "priceHistory", priceHistory), "issues", issues);
+	}
+
+	/** 상장 자회사 지분 시가(보유 주식 수 × priceDate 종가) ÷ 시가총액. 보유 목록이 없으면 null */
+	private Double stakeRatio(List<Map<String, Object>> holdings, String priceDate, Long marketCap) {
+		if (holdings == null || marketCap == null || marketCap == 0) {
+			return null;
+		}
+		long value = 0;
+		for (Map<String, Object> h : holdings) {
+			Long close = jdbc.sql("SELECT close FROM krx_daily WHERE bas_dd = ? AND isu_cd = ?").params(priceDate, h.get("stockCode"))
+					.query(Long.class).optional().orElse(null);
+			if (close != null && h.get("shares") instanceof Number shares) {
+				value += shares.longValue() * close;
+			}
+		}
+		return (double) value / marketCap;
 	}
 
 	/** priceDate(거래일, tradingDay로 받아 둔 날) 종가·거래량·상장주식수와 시가총액(같은 회사 보통주·우선주 합) */
