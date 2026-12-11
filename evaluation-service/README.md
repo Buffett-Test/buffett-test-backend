@@ -222,13 +222,47 @@ Large가 `COMPLETED`이면 저장된 선정 요청과 결과를 대조해 두 �
 - **실제 수집 스냅샷**: 표본 두 개로 확인했다. 표본의 PER·PBR·FCF 제공값은 재배포 제한으로 가려져 있고 시가총액도 없다. 실제 수집 스냅샷의 제공값으로 하는 확인은 A의 인계 뒤 M1과 함께 한다.
 - **범위 문구**: 범위는 앞뒤 공백만 무시하고 정확히 같아야 한다. 프롬프트가 스냅샷의 `scope`를 그대로 옮기도록 되어 있어 이렇게 정했다. 실제 모델이 다르게 쓰면 재검토가 늘어난다.
 
+## B03-03 리포트 토큰 발급·조회·폐기
+
+근거: 결정 기록 "비공개 리포트 토큰은 만료 없음 + 관리자 폐기"·"비공개 리포트"(§27 표), 시스템 구조 §4-3(`/r/{무작위 토큰}`)·§4-4·§5("리포트 토큰 서명 키는 환경 변수로만"), 예시 `report-issued.json`.
+
+| 동작 | 내용 |
+| --- | --- |
+| 발급 `ReportService.issue(batchId, cutoff)` | 게시 마감에 유효한 현재 선정 결과가 B03-02 검산에서 `publishable: true`일 때만 발급한다. 리포트 본문을 그때 만들어 고정 저장하고 `report-issued.json` 형태(`selectionId`·`batchId`·`reportUrl`·`issuedAt`, 내부 `reportId`)를 돌려준다. 살아 있는 링크가 있으면 새로 만들지 않고 같은 링크를 돌려준다(게시 재시도에 같은 URL) |
+| 조회 `GET /v1/reports/{token}` | 살아 있는 토큰이면 발급 당시 본문과 `issuedAt`. 만료는 없다. 형식이 틀린 토큰, 없는 토큰, 폐기된 토큰은 모두 같은 `404 {"error":"REPORT_NOT_FOUND"}`. 응답에 `Cache-Control: no-store`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer` |
+| 폐기 `ReportService.revoke(reportId, reason)` | 사유와 시각을 한 번 기록하고 되돌릴 수 없다. 이후 `issue`는 같은 결과에 새 링크를 만든다 |
+
+- **토큰**: 보고서 ID를 서명 키로 HMAC-SHA256한 값(base64url 43자). 키 없이는 추측할 수 없고, 같은 보고서는 언제나 같은 링크다. DB에는 토큰이 아니라 SHA-256만 저장하므로 DB 사본으로 리포트를 열 수 없다. 조회는 해시만 쓰므로 키가 없어도 된다.
+- **설정**: `REPORT_TOKEN_KEY`(base64, 32바이트 이상)와 `REPORT_BASE_URL`(예 웹 진입 주소, 링크는 `{base}/r/{token}`). 둘 중 하나가 없으면 발급하지 않는다. 키를 바꾸면 이미 발급한 링크를 다시 만들 수 없으므로(조회는 계속 됨) 키는 바꾸지 않는다.
+- **저장(V7, `evaluation_report`)**: 보고서 ID, 배치·선정 ID(선정 시도 외래 키), 토큰 해시, 고정 본문, 발급·폐기 시각과 폐기 사유. 선정 시도마다 살아 있는 보고서는 하나다. DB가 `publishable`이 아닌 선정의 발급, 본문·해시·발급 시각 수정, 폐기 취소·재기록, 삭제·`TRUNCATE`를 거부한다.
+- **본문(`ReportBody`, 허용 필드만 복사)**: `batchId`·`selectionId`·`asOf`(평가 기준 시점)·`summary`(Large `summaryReason`)와 후보별
+  - Large 설명: `selectionReason`·`priceBasis`·`businessBasis`·`keyRisks`·`nextChecks`·`shareSummary`
+  - 검증된 Small 설명 `evaluation`: `method`·`priceRationale`·`assumptionImpact`와 `thesis`의 사업·재무·가설·반대 근거·확인·철회 조건
+  - 당시 공통 지표 네 개, 근거 발췌(`id`·`source`·`availability`·`periodUnit`·`excerpt`·`sourceIds`)
+  - 인용된 출처(`sourceId`·`kind`·`url`·`reportType`·`periodEnd`·`publishedAt`·`observationDate`·`availableBy`, 파생 출처의 입력 포함)
+  - 기업명(`name`): 사전 선별 기록의 `selected[].name`. 이번에 선별 기록에 이름을 함께 저장하도록 했다. 이전 배치는 이름이 없다.
+  - 넣지 않는 것: 내부 가치 범위(`valueRange`)·조건부 전망(`conditionalOutlook`, 예상 수익률), 가격 등급, 비교·시점 상태, 승인 조건 점검, 다른 기업의 판정·집계, 실행·모델 정보, 스냅샷 경로·기록 위치·버전 ID, 평가·스냅샷 ID, 선정되지 않은 기업.
+- **연결 대기**: 발급을 부르는 곳은 월요일 09:00 게시(B04)다. 폐기를 부르는 관리자 경로는 B07에서 정한다. 웹(`/r/{token}`)과 Gateway가 이 API를 어떻게 부르는지는 B05·Gateway와 맞춘다.
+
+### 검증 (2026-12-11, 기준 48d32ec + 작업 트리)
+
+- `ReportTest` 7건: 같은 보고서·같은 키의 같은 토큰, 다른 ID·키의 다른 토큰, 짧은 키·base64 아닌 키 거부와 키 없는 발급 거부, 틀린 형식 8종, 본문의 허용 필드와 내부 필드 22종 부재(실제 삼성전자 스냅샷 출처 URL·가용 시점), 검증된 문서 없는 후보 거부, 선정 없음·`publishable` false·`null`에서 발급 안 함, 엔드포인트의 200과 같은 404 두 종, 세 응답 헤더.
+- `EvaluationBatchStorePostgresTest` 1건 추가(총 13건): 검산에서 막힌 선정은 서비스와 직접 SQL 모두 발급 불가, 재선정 결과 발급, 재발급 시 같은 링크, 5년 뒤에도 같은 본문, 변조·없는 토큰 거부, DB에 토큰 문자열 없음, 수정·삭제·`TRUNCATE` 6종 거부, 폐기 후 거부·재폐기 불가·폐기 취소 거부, 재발급의 새 링크와 이전 링크 거부, 이력에 두 보고서와 폐기 사유.
+- `WeeklyScreeningPlannerTest`: 선별 기록의 `selected[].name`.
+- 실행 결과: 일회용 PostgreSQL 19, 이 작업 트리로 빌드한 data-service, 로컬 Processor 6ae53bf로 `:evaluation-service:test :evaluation-service:bootJar --rerun-tasks` 종료 코드 0, 118건 통과, 실패 0, 스킵 0.
+
+### B03-03 결정이 필요한 점
+
+- **이용자 응답 필드**: 위 본문은 결정 기록·시스템 구조의 포함·제외 범위로 만든 제안이다. 화면에 보일 필드와 이름은 B05(웹 비공개 영역)에서 확정한다. 바뀌면 이후 발급분부터 적용되고, 이미 발급한 본문은 그대로다.
+- **`summary`와 `boundary`**: Large의 배치 요약(`summaryReason`)은 넣고 경계 문구(`boundary`)는 뺐다. 고지 문구는 웹과 알림이 붙인다.
+
 ## B02 검증 진입점
 
 Backend 루트에서 `.\gradlew.bat :evaluation-service:test :evaluation-service:bootJar`를 사용한다. 루프백 계약 테스트와 배치 조정 테스트는 기본 실행에 포함된다. PostgreSQL 이력 테스트는 별도로 준비한 테스트 전용 `buffett_b02_test`에서만 실행한다. `B02_TEST_JDBC_URL`은 5432보다 큰 포트를 사용하는 `127.0.0.1`의 PostgreSQL URL, `B02_TEST_JDBC_USER`와 `B02_TEST_JDBC_PASSWORD`는 해당 DB에만 접근하는 테스트 자격 증명이다. 실행할 때마다 생성한 스키마에서 Flyway를 적용하고, 테스트를 마치면 그 스키마를 정리한다. 환경 변수가 없으면 이 테스트는 건너뛴다.
 
 ### PostgreSQL 이력 테스트 준비
 
-테스트(`EvaluationBatchStorePostgresTest`)는 접속 전에 대상을 검사한다. 호스트는 `127.0.0.1`(`localhost` 불가), 포트는 5432 초과, DB 이름은 `buffett_b02_test`이어야 하며 URL에 쿼리나 사용자 정보를 넣지 않는다. 조건이 어긋나면 접속하지 않고 실패한다. 공유 DB·운영 DB·Compose 기본값(`localhost:5432/buffett`)은 쓰지 않는다. 스키마와 마이그레이션은 테스트가 실행마다 임의 스키마를 만들어 Flyway(V1–V6)로 적용하고 끝나면 지우므로 따로 준비하지 않는다.
+테스트(`EvaluationBatchStorePostgresTest`)는 접속 전에 대상을 검사한다. 호스트는 `127.0.0.1`(`localhost` 불가), 포트는 5432 초과, DB 이름은 `buffett_b02_test`이어야 하며 URL에 쿼리나 사용자 정보를 넣지 않는다. 조건이 어긋나면 접속하지 않고 실패한다. 공유 DB·운영 DB·Compose 기본값(`localhost:5432/buffett`)은 쓰지 않는다. 스키마와 마이그레이션은 테스트가 실행마다 임의 스키마를 만들어 Flyway(V1–V7)로 적용하고 끝나면 지우므로 따로 준비하지 않는다.
 
 Backend 루트의 PowerShell에서 일회용 컨테이너로 실행한다. 비밀번호는 실행할 때마다 만들고 파일이나 기록에 남기지 않는다.
 

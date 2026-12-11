@@ -50,6 +50,8 @@ class WeeklyScreeningPlannerTest {
 		assertEquals("PREV", plan.companyIds().getFirst());
 		assertEquals("2026-12-16", record.getValue().get("priceDate"));
 		assertEquals(30, ((List<?>) record.getValue().get("selected")).size());
+		// The private report shows the name the screening response gave (the ID when it gave none).
+		assertEquals("PREV", ((Map<?, ?>) ((List<?>) record.getValue().get("selected")).getFirst()).get("name"));
 	}
 
 	@Test
