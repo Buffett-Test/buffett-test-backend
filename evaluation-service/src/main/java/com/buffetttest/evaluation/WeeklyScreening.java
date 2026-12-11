@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -233,7 +234,7 @@ final class WeeklyScreening {
 				required.addAll(growthMetrics(c.companyType()));
 				required.add("OPERATING_INCOME");
 				required.add("DECLINED_QUARTERS_4Q");
-				if (!"FINANCIAL".equals(c.companyType())) {
+				if (!FINANCIAL_TYPES.contains(c.companyType())) {
 					required.add("DEBT_RATIO");
 					required.add("DEBT_RATIO_CHANGE");
 				}
@@ -246,7 +247,7 @@ final class WeeklyScreening {
 					if (c.metric("DECLINED_QUARTERS_4Q") >= (cyclical ? DECLINED_QUARTERS_GUARD_CYCLICAL : DECLINED_QUARTERS_GUARD)) {
 						reasons.add("GUARD:OPERATING_INCOME_DECLINE");
 					}
-					if (!"FINANCIAL".equals(c.companyType()) && debtRatioSurged(c, cyclical)) {
+					if (!FINANCIAL_TYPES.contains(c.companyType()) && debtRatioSurged(c, cyclical)) {
 						reasons.add("GUARD:DEBT_RATIO_SURGE");
 					}
 					for (String multiple : valuationMetrics(c.companyType())) {
@@ -292,7 +293,7 @@ final class WeeklyScreening {
 
 	static List<String> valuationMetrics(String companyType) {
 		return switch (companyType) {
-			case "FINANCIAL", "HOLDING" -> List.of("PBR");
+			case "BANK_INSURANCE", "CAPITAL_MARKETS", "HOLDING" -> List.of("PBR");
 			case "CYCLICAL" -> List.of("PER_NORMALIZED_5Y", "PBR");
 			default -> List.of("PER");
 		};
@@ -304,7 +305,7 @@ final class WeeklyScreening {
 	 * revenue line and use the improved quarters only.
 	 */
 	static List<String> growthMetrics(String companyType) {
-		return "FINANCIAL".equals(companyType) ? List.of("IMPROVED_QUARTERS_4Q")
+		return FINANCIAL_TYPES.contains(companyType) ? List.of("IMPROVED_QUARTERS_4Q")
 				: List.of("REVENUE_GROWTH_YOY", "IMPROVED_QUARTERS_4Q");
 	}
 
@@ -371,7 +372,10 @@ final class WeeklyScreening {
 
 	// --- 수익성·건전성: 수준 40 : 안정성 30 : 건전성 20 : 현금 질 10 ---
 
-	private static final List<String> ROE_TYPES = List.of("FINANCIAL", "HOLDING");
+	/** Banks, insurers and capital-markets firms (decision record §26): no debt-ratio guard, no revenue line. */
+	static final Set<String> FINANCIAL_TYPES = Set.of("BANK_INSURANCE", "CAPITAL_MARKETS");
+
+	private static final List<String> ROE_TYPES = List.of("BANK_INSURANCE", "CAPITAL_MARKETS", "HOLDING");
 
 	private static List<Ranked> quality(List<Company> pool, Map<String, List<String>> excluded) {
 		List<Company> roic = new ArrayList<>();
@@ -407,7 +411,7 @@ final class WeeklyScreening {
 		// ROIC path
 		var level = averagePercentiles(roic, Map.of("ROIC_5Y_AVG", true, "OPERATING_MARGIN_5Y_AVG", true));
 		var stability = averagePercentiles(roic, Map.of("OPERATING_PROFIT_YEARS_5Y", true, "OPERATING_MARGIN_RANGE_5Y", false));
-		var health = averagePercentiles(roic, Map.of("NET_DEBT_TO_EBITDA", false, "INTEREST_COVERAGE", true));
+		var health = averagePercentiles(roic, Map.of("DEBT_RATIO", false, "INTEREST_COVERAGE", true));
 		var cash = averagePercentiles(roic, Map.of("CFO_TO_NET_INCOME_5Y", true, "FCF_POSITIVE_YEARS_5Y", true));
 		for (Company c : roic) {
 			String id = c.companyId();

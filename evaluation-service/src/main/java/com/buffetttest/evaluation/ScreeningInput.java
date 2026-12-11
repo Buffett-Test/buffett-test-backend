@@ -17,11 +17,11 @@ import java.util.Set;
  */
 record ScreeningInput(LocalDate priceDate, OffsetDateTime asOf, List<Company> companies, List<Failure> failed) {
 
-	static final Set<String> COMPANY_TYPES = Set.of("GENERAL", "FINANCIAL", "HOLDING", "CYCLICAL");
+	static final Set<String> COMPANY_TYPES = Set.of("GENERAL", "CYCLICAL", "BANK_INSURANCE", "CAPITAL_MARKETS", "HOLDING");
 
 	/** Metrics this screening reads. Each must be listed for every company, with a number or null. */
 	static final Set<String> METRICS = Set.of("PER", "PBR", "OPERATING_INCOME", "NET_INCOME_TO_OPERATING_INCOME",
-			"TOTAL_EQUITY", "DEBT_RATIO", "DEBT_RATIO_CHANGE", "INTEREST_COVERAGE", "NET_DEBT_TO_EBITDA", "ANNUAL_YEARS",
+			"TOTAL_EQUITY", "DEBT_RATIO", "DEBT_RATIO_CHANGE", "INTEREST_COVERAGE", "ANNUAL_YEARS",
 			"PER_NORMALIZED_5Y", "ROIC_5Y_AVG", "OPERATING_MARGIN_5Y_AVG", "OPERATING_MARGIN_RANGE_5Y",
 			"OPERATING_MARGIN_PERCENTILE_5Y", "ROE_5Y_AVG", "ROE_RANGE_5Y", "OPERATING_PROFIT_YEARS_5Y",
 			"NET_INCOME_POSITIVE_YEARS_5Y", "FCF_POSITIVE_YEARS_5Y", "CFO_TO_NET_INCOME_5Y", "CFO_NEGATIVE_LAST2",
