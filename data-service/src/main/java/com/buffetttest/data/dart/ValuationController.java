@@ -44,8 +44,10 @@ public class ValuationController {
 	private final JdbcClient jdbc;
 	private final DartClient dart;
 	private final Krx krx;
+	private final LabelController labels;
 
-	ValuationController(JdbcClient jdbc, DartClient dart, Krx krx) {
+	ValuationController(JdbcClient jdbc, DartClient dart, Krx krx, LabelController labels) {
+		this.labels = labels;
 		this.jdbc = jdbc;
 		this.dart = dart;
 		this.krx = krx;
@@ -76,9 +78,15 @@ public class ValuationController {
 				@SuppressWarnings("unchecked")
 				Map<String, Object> val = (Map<String, Object>) sections.get("valuation");
 				Map<String, Object> row = obj("companyId", c.get("stockCode"), "name", c.get("name"), "market", c.get("market"));
-				// 업종코드·기업 유형: A06 라벨 전까지 DART 업종코드 규칙(결정 기록 20절). 스냅샷에는 넣지 않는다
-				row.putAll(Industry.of(dart, jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?")
-						.param(c.get("stockCode")).query(String.class).single()));
+				// 업종코드·기업 유형: DART 업종코드 규칙(결정 기록 20절). 승인된 A06 라벨이 있으면 기업 유형을 라벨 기준으로 바꾸고
+				// 사업 부문 라벨을 붙인다(결정 기록 25절). 스냅샷에는 넣지 않는다
+				String corp = jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?").param(c.get("stockCode")).query(String.class).single();
+				row.putAll(Industry.of(dart, corp));
+				Map<String, Object> label = labels.approved(corp);
+				row.put("segmentLabels", label == null ? null : label.get("segmentLabels"));
+				if (label != null) {
+					row.put("companyType", label.get("companyType"));
+				}
 				// 거래정지 판정은 최근 5거래일만 있으면 된다. 5년 구간이 비어 priceHistory가 NOT_FOUND여도 준다(결정 기록 22절)
 				Long zeroVolumeDays5 = PriceHistory.zeroVolumeDays5(krx.history(c.get("stockCode"), trade.minusDays(30), priceDate), priceDate,
 						krx::missingDays);
