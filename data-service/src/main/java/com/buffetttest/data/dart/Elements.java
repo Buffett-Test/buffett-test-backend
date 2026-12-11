@@ -109,6 +109,31 @@ final class Elements {
 			List.of("재무활동현금흐름", "재무활동으로 인한 현금흐름"));
 	static final Account CAPEX = new Account(CF, List.of("ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"),
 			List.of("유형자산의 취득", "유형자산의취득"));
+	/** 무형자산 취득. 여러 행(무형자산·개발 중·기타 무형자산)으로 나뉘어 각각 따로 나가므로 모두 더한다 */
+	static final Account INTANGIBLE_CAPEX = new Account(CF, List.of("ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities",
+			"dart_PurchaseOfIntangibleAssetsOtherThanGoodwill", "dart_PurchaseOfOtherIntangibleAssets", "dart_PurchaseOfIntangibleAssetsUnderDevelopment"),
+			List.of("무형자산의취득", "무형자산취득", "무형자산의증가", "투자활동으로분류된무형자산의취득"));
+
+	/**
+	 * 설비투자(양수): 유형자산 취득 + 무형자산 취득 행 합(계약 v2 FCF의 "유형·무형 영업자산의 현금 취득액").
+	 * 유형자산 취득이 없으면 null, 무형자산 취득 행이 없으면 0으로 본다
+	 */
+	static Long capex(List<Map<String, String>> rows, String field) {
+		Long ppe = pick(rows, CAPEX, field);
+		if (ppe == null) {
+			return null;
+		}
+		long sum = Math.abs(ppe);
+		for (Map<String, String> r : rows) {
+			Long v = num(r.get(field));
+			String id = r.getOrDefault("account_id", "").replace("ifrs_", "ifrs-full_");
+			if (CF.contains(r.get("sj_div")) && v != null
+					&& (INTANGIBLE_CAPEX.ids().contains(id) || INTANGIBLE_CAPEX.names().contains(r.getOrDefault("account_nm", "").replace(" ", "")))) {
+				sum += Math.abs(v);
+			}
+		}
+		return sum;
+	}
 
 	/** 계정 ID(옛 접두어 ifrs_ 포함) 우선, 없으면 계정명. 값이 없으면 null */
 	static Long pick(List<Map<String, String>> rows, Account a, String field) {
@@ -152,14 +177,14 @@ final class Elements {
 			String field = a.sj() == BS ? bs : a.sj() == CF ? cf : is;
 			return field == null ? null : pick(st, a, field);
 		};
-		Long capex = f.apply(CAPEX);
+		Long capex = cf == null ? null : capex(st, cf);
 		return obj("period", period, "periodType", type,
 				"revenue", f.apply(REVENUE), "operatingIncome", f.apply(OP),
 				"netIncome", f.apply(NI), "netIncomeControlling", f.apply(NI_OWN),
 				"totalAssets", f.apply(ASSETS), "totalLiabilities", f.apply(DEBT),
 				"totalEquity", f.apply(EQ), "equityControlling", f.apply(EQ_OWN),
 				"cfo", f.apply(CFO), "cfi", f.apply(CFI), "cff", f.apply(CFF),
-				"capex", capex == null ? null : Math.abs(capex),
+				"capex", capex,
 				"cash", f.apply(CASH), "borrowings", bs == null ? null : borrowings(st, bs));
 	}
 
@@ -183,11 +208,12 @@ final class Elements {
 		rows.add(row(y + quarter, "CUMULATIVE", q, cumIs, "thstrm_amount", "thstrm_amount"));
 		if (latest.month() > 3) {
 			Map<String, Object> single = row(y + quarter, "QUARTER", q, "thstrm_amount", null, null);
-			for (var e : Map.of("cfo", CFO, "cfi", CFI, "cff", CFF, "capex", CAPEX).entrySet()) {
+			for (var e : Map.of("cfo", CFO, "cfi", CFI, "cff", CFF).entrySet()) {
 				Long cum = pick(q, e.getValue(), "thstrm_amount"), before = pick(prevQuarter, e.getValue(), "thstrm_amount");
-				Long v = cum == null || before == null ? null : cum - before;
-				single.put(e.getKey(), v != null && e.getKey().equals("capex") ? Long.valueOf(Math.abs(v)) : v);
+				single.put(e.getKey(), cum == null || before == null ? null : cum - before);
 			}
+			Long cum = capex(q, "thstrm_amount"), before = capex(prevQuarter, "thstrm_amount");
+			single.put("capex", cum == null || before == null ? null : cum - before);
 			rows.add(single);
 		}
 		rows.add(row((y - 1) + quarter, "CUMULATIVE", q, "frmtrm_add_amount", null, "frmtrm_amount"));

@@ -74,11 +74,11 @@ final class Metrics {
 	/** 한 기간의 Fin. is·bs·cf는 각 재무제표에서 읽을 필드 */
 	static Fin fin(String period, List<Map<String, String>> st, String is, String bs, String cf) {
 		Long niOwn = Elements.pick(st, Elements.NI_OWN, is), eqOwn = Elements.pick(st, Elements.EQ_OWN, bs);
-		Long equity = Elements.pick(st, Elements.EQ, bs), capex = Elements.pick(st, Elements.CAPEX, cf);
+		Long equity = Elements.pick(st, Elements.EQ, bs), capex = cf == null ? null : Elements.capex(st, cf);
 		return new Fin(period, niOwn != null, Elements.pick(st, Elements.REVENUE, is), Elements.pick(st, Elements.OP, is),
 				niOwn != null ? niOwn : Elements.pick(st, Elements.NI, is), eqOwn != null ? eqOwn : equity, equity,
 				Elements.pick(st, Elements.DEBT, bs), Elements.borrowings(st, bs), Elements.pick(st, Elements.CASH, bs),
-				Elements.pick(st, Elements.CFO, cf), capex == null ? null : Math.abs(capex), Elements.pick(st, TAX, is),
+				Elements.pick(st, Elements.CFO, cf), capex, Elements.pick(st, TAX, is),
 				Elements.pick(st, PRETAX, is), depreciation(st, cf), interestPaid(st, cf));
 	}
 
@@ -212,7 +212,7 @@ final class Metrics {
 					"영업이익 × (1 − 유효세율 " + ratio(taxRate(fy.tax(), fy.pretax())) + ") ÷ (자본총계 + 차입금 − 현금)", "영업이익·투하자본 값 없음 또는 투하자본 0 이하"));
 			Long fcf = fy.cfo() == null || fy.capex() == null ? null : fy.cfo() - fy.capex();
 			annualMetrics.add(m("FCF_YIELD", fcf == null ? null : (double) fcf / cap, p, "FY", "RATIO", basis,
-					"(영업현금흐름 − 유형자산 취득) ÷ 시가총액", "영업현금흐름·유형자산 취득 값 없음"));
+					"(영업현금흐름 − 유형·무형자산 취득) ÷ 시가총액", "영업현금흐름·유형자산 취득 값 없음"));
 			annualMetrics.add(ebitda("NET_DEBT_TO_EBITDA", netDebt(fy), fy, p, basis, "(차입금·사채 − 현금) ÷ (영업이익 + 감가상각비·상각비)"));
 			Long nd = netDebt(fy);
 			annualMetrics.add(ebitda("EV_TO_EBITDA", nd == null ? null : cap + nd, fy, p, basis, "(시가총액 + 순차입금) ÷ (영업이익 + 감가상각비·상각비)"));
@@ -264,7 +264,7 @@ final class Metrics {
 		screening.add(count("OPERATING_PROFIT_YEARS_5Y", five, f -> f.op() != null && f.op() > 0, range, basis, "영업이익 흑자 연수(" + years + ")"));
 		screening.add(count("NET_INCOME_POSITIVE_YEARS_5Y", five, f -> f.ni() != null && f.ni() > 0, range, s, "순이익 흑자 연수(" + years + ")"));
 		screening.add(count("FCF_POSITIVE_YEARS_5Y", five, f -> f.cfo() != null && f.capex() != null && f.cfo() - f.capex() > 0, range, basis,
-				"영업현금흐름 − 유형자산 취득 흑자 연수(" + years + ")"));
+				"영업현금흐름 − 유형·무형자산 취득 흑자 연수(" + years + ")"));
 		long cfoSum = five.stream().filter(f -> f.cfo() != null && f.ni() != null).mapToLong(Fin::cfo).sum();
 		long niSum = five.stream().filter(f -> f.cfo() != null && f.ni() != null).mapToLong(Fin::ni).sum();
 		screening.add(m("CFO_TO_NET_INCOME_5Y", niSum <= 0 ? null : (double) cfoSum / niSum, range, "FY_AVG", "RATIO", s,

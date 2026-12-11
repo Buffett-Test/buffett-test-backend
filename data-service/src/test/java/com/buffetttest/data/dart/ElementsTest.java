@@ -45,6 +45,22 @@ class ElementsTest {
 	}
 
 	@Test
+	void 설비투자는_유형자산_취득에_무형자산_취득_행을_모두_더한다() {
+		// 계약 v2 FCF: 영업현금흐름 − 유형·무형 영업자산의 현금 취득액. 무형자산은 여러 행으로 나뉘어 따로 나가는 회사가 있다(예: 디케이티)
+		var rows = List.of(
+				acc("CF", "ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "유형자산의 취득", "-30", "", "-20", ""),
+				acc("CF", "ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities", "무형자산의 취득", "-10", "", "", ""),
+				acc("CF", "dart_PurchaseOfIntangibleAssetsUnderDevelopment", "건설중인무형자산의 취득", "-5", "", "", ""),
+				acc("CF", "-표준계정코드 미사용-", "무형자산취득", "-2", "", "", ""),
+				acc("CF", "-표준계정코드 미사용-", "무형자산취득관련선급금의증가", "-100", "", "", ""), // 운전자본 조정
+				acc("CF", "dart_PurchaseOfInvestmentProperty", "투자부동산의 취득", "-100", "", "", ""), // 영업자산 아님
+				acc("BS", "ifrs-full_IntangibleAssetsOtherThanGoodwill", "무형자산", "-100", "", "", ""));
+		assertEquals(47L, Elements.capex(rows, "thstrm_amount"));
+		assertEquals(20L, Elements.capex(rows, "frmtrm_amount")); // 무형자산 취득 행이 비었으면 유형자산만
+		assertNull(Elements.capex(rows.subList(1, rows.size()), "thstrm_amount")); // 유형자산 취득이 없으면 값 없음
+	}
+
+	@Test
 	void 분기_손익은_누계와_석_달_현금흐름_단독은_직전_분기_누계를_뺀다() {
 		var q = List.of(
 				acc("IS", "ifrs-full_Revenue", "매출액", "70", "200", "60", "180"),
@@ -53,8 +69,11 @@ class ElementsTest {
 				acc("BS", "-표준계정코드 미사용-", "사채", "2", "", "", ""),
 				acc("BS", "-표준계정코드 미사용-", "장기차입부채", "5", "", "", ""),
 				acc("CF", "ifrs-full_CashFlowsFromUsedInOperatingActivities", "영업활동현금흐름", "90", "", "70", ""),
-				acc("CF", "ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "유형자산의 취득", "-30", "", "", ""));
-		var prev = List.of(acc("CF", "ifrs-full_CashFlowsFromUsedInOperatingActivities", "영업활동현금흐름", "50", "", "", ""));
+				acc("CF", "ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "유형자산의 취득", "-30", "", "", ""),
+				acc("CF", "ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities", "무형자산의 취득", "-6", "", "", ""));
+		var prev = List.of(acc("CF", "ifrs-full_CashFlowsFromUsedInOperatingActivities", "영업활동현금흐름", "50", "", "", ""),
+				acc("CF", "ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "유형자산의 취득", "-20", "", "", ""),
+				acc("CF", "ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities", "무형자산의 취득", "-1", "", "", ""));
 		var annual = List.of(acc("IS", "ifrs-full_Revenue", "매출액", "250", "", "230", ""));
 
 		var rows = Elements.coreRows(new Period(2026, 9), q, annual, prev);
@@ -63,11 +82,12 @@ class ElementsTest {
 		assertEquals(200L, cum.get("revenue"));
 		assertEquals(500L, cum.get("totalAssets"));
 		assertEquals(15L, cum.get("borrowings"));
-		assertEquals(30L, cum.get("capex"));
+		assertEquals(36L, cum.get("capex"));
 		var single = rows.get(1);
 		assertEquals("QUARTER", single.get("periodType"));
 		assertEquals(70L, single.get("revenue"));
 		assertEquals(40L, single.get("cfo"));
+		assertEquals(15L, single.get("capex")); // 누계 36 − 직전 분기 누계 21
 		assertNull(single.get("totalAssets"));
 		assertEquals(180L, rows.get(2).get("revenue"));
 		assertNull(rows.get(2).get("totalAssets")); // 전년 BS 열은 전년 말이라 동기 값이 아니다
