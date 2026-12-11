@@ -133,7 +133,8 @@ class WeeklyScreeningTest {
 				company("GEN-DEBT", "21", "GENERAL", Map.of("DEBT_RATIO", 0.6, "DEBT_RATIO_CHANGE", 0.25)),
 				company("CYC-DECLINE", "20", "CYCLICAL", Map.of("DECLINED_QUARTERS_4Q", 2.0)),
 				company("GEN-DECLINE", "21", "GENERAL", Map.of("DECLINED_QUARTERS_4Q", 2.0)),
-				company("BANK-DEBT", "64", "FINANCIAL", Map.of("DEBT_RATIO_CHANGE", 3.0))), List.of(), List.of());
+				company("BANK-DEBT", "64", "BANK_INSURANCE", Map.of("DEBT_RATIO_CHANGE", 3.0)),
+				company("BROKER-DEBT", "66", "CAPITAL_MARKETS", Map.of("DEBT_RATIO_CHANGE", 3.0))), List.of(), List.of());
 
 		Map<String, List<String>> value = result.perspectiveExclusions().get(Perspective.VALUE);
 		assertEquals(List.of("GUARD:OPERATING_LOSS_TTM"), value.get("LOSS"));
@@ -147,6 +148,7 @@ class WeeklyScreeningTest {
 		assertEquals(List.of("GUARD:OPERATING_INCOME_DECLINE"), value.get("CYC-DECLINE"));
 		assertNull(value.get("GEN-DECLINE"));
 		assertNull(value.get("BANK-DEBT"), "debt ratio is not a guard for banks");
+		assertNull(value.get("BROKER-DEBT"), "nor for capital-markets firms");
 		// guarded companies can still enter through other perspectives
 		assertTrue(ranked(result, Perspective.QUALITY).contains("LOSS"));
 	}
@@ -161,7 +163,8 @@ class WeeklyScreeningTest {
 		List<Ranked> value = result.rankings().get(Perspective.VALUE);
 		assertEquals(value.getFirst().score(), value.getLast().score(), 1e-9,
 				"a quarter of fast revenue does not outrank four quarters of earnings growth");
-		assertEquals(List.of("IMPROVED_QUARTERS_4Q"), WeeklyScreening.growthMetrics("FINANCIAL"));
+		assertEquals(List.of("IMPROVED_QUARTERS_4Q"), WeeklyScreening.growthMetrics("BANK_INSURANCE"));
+		assertEquals(List.of("IMPROVED_QUARTERS_4Q"), WeeklyScreening.growthMetrics("CAPITAL_MARKETS"));
 
 		Map<String, Object> noImproved = new HashMap<>();
 		noImproved.put("IMPROVED_QUARTERS_4Q", null);
@@ -178,6 +181,31 @@ class WeeklyScreeningTest {
 
 		assertTrue(flagsOf(result, Perspective.QUALITY, "GEN").contains("ONE_OFF_INCOME_SUSPECTED"));
 		assertFalse(flagsOf(result, Perspective.QUALITY, "HOLD").contains("ONE_OFF_INCOME_SUSPECTED"));
+	}
+
+	@Test
+	void bothFinancialTypesAndHoldingsAreValuedByPbrAndScoredOnTheRoePath() {
+		Map<String, Object> noPer = new HashMap<>();
+		noPer.put("PER", null);
+		Result result = select(List.of(
+				company("BANK", "64", "BANK_INSURANCE", noPer),
+				company("BROKER", "66", "CAPITAL_MARKETS", noPer),
+				company("HOLD", "64", "HOLDING", noPer)), List.of(), List.of());
+
+		assertEquals(List.of("BANK", "BROKER", "HOLD"), ranked(result, Perspective.VALUE).stream().sorted().toList());
+		for (String id : List.of("BANK", "BROKER", "HOLD")) {
+			assertEquals(List.of("ROE_PATH"), flagsOf(result, Perspective.QUALITY, id));
+		}
+		assertEquals(List.of("PBR"), WeeklyScreening.valuationMetrics("CAPITAL_MARKETS"));
+	}
+
+	@Test
+	void healthWeighsLowerDebtRatioAndHigherInterestCoverage() {
+		Result result = select(List.of(
+				company("LOW-DEBT", "21", "GENERAL", Map.of("DEBT_RATIO", 0.3)),
+				company("HIGH-DEBT", "21", "GENERAL", Map.of("DEBT_RATIO", 2.0))), List.of(), List.of());
+
+		assertEquals(List.of("LOW-DEBT", "HIGH-DEBT"), ranked(result, Perspective.QUALITY));
 	}
 
 	// ---------- tie ----------
@@ -219,7 +247,7 @@ class WeeklyScreeningTest {
 		Map<String, Object> noPer = new HashMap<>();
 		noPer.put("PER", null);
 		Map<String, Object> noHealth = new HashMap<>();
-		noHealth.put("NET_DEBT_TO_EBITDA", null);
+		noHealth.put("DEBT_RATIO", null);
 		noHealth.put("INTEREST_COVERAGE", null);
 		Result result = select(List.of(
 				company("NO-PER", "21", "GENERAL", noPer),
@@ -291,7 +319,7 @@ class WeeklyScreeningTest {
 		Map<String, Object> best = new HashMap<>(Map.of("PER", 0.5, "REVENUE_GROWTH_YOY", 9.0,
 				"ROIC_5Y_AVG", 9.0, "OPERATING_MARGIN_5Y_AVG", 9.0, "OPERATING_MARGIN_CHANGE_YOY", 9.0,
 				"IMPROVED_QUARTERS_4Q", 4.0, "OPERATING_MARGIN_RANGE_5Y", 0.0, "CFO_TO_NET_INCOME_5Y", 9.0,
-				"FCF_POSITIVE_YEARS_5Y", 5.0, "NET_DEBT_TO_EBITDA", -1.0));
+				"FCF_POSITIVE_YEARS_5Y", 5.0, "DEBT_RATIO", 0.1));
 		best.put("INTEREST_COVERAGE", 100.0);
 		companies.add(company("STAR", "21", "GENERAL", best));
 
@@ -340,6 +368,20 @@ class WeeklyScreeningTest {
 
 		Map<String, Object> odd = company("B", "21", "BANK", Map.of());
 		assertThrows(IllegalStateException.class, () -> input(List.of(odd), List.of()));
+		Map<String, Object> retired = company("C", "64", "FINANCIAL", Map.of());
+		assertThrows(IllegalStateException.class, () -> input(List.of(retired), List.of()));
+	}
+
+	@Test
+	void netDebtToEbitdaIsNeitherRequiredNorRead() {
+		Map<String, Object> withIt = company("A", "21", "GENERAL", Map.of("NET_DEBT_TO_EBITDA", 9.0));
+		Map<String, Object> without = company("B", "21", "GENERAL", Map.of());
+		assertEquals(2, input(List.of(withIt, without), List.of()).companies().size());
+
+		Result result = select(List.of(withIt, without), List.of(), List.of());
+		Map<String, Double> quality = result.rankings().get(Perspective.QUALITY).stream()
+				.collect(java.util.stream.Collectors.toMap(Ranked::companyId, Ranked::score));
+		assertEquals(quality.get("A"), quality.get("B"), 1e-9);
 	}
 
 	@Test
@@ -417,7 +459,6 @@ class WeeklyScreeningTest {
 		values.put("DEBT_RATIO", 1.0);
 		values.put("DEBT_RATIO_CHANGE", 0.0);
 		values.put("INTEREST_COVERAGE", 10.0);
-		values.put("NET_DEBT_TO_EBITDA", 1.0);
 		values.put("ANNUAL_YEARS", 5.0);
 		values.put("PER_NORMALIZED_5Y", 10.0);
 		values.put("ROIC_5Y_AVG", 0.1);
@@ -461,11 +502,11 @@ class WeeklyScreeningTest {
 		return company;
 	}
 
-	/** Deterministic universe over several industries and all four company types. */
+	/** Deterministic universe over several industries and the general, cyclical, bank-insurance and holding types. */
 	static List<Map<String, Object>> randomUniverse(int size, long seed) {
 		Random random = new Random(seed);
 		String[][] kinds = { { "21", "GENERAL" }, { "26", "GENERAL" }, { "28", "GENERAL" }, { "47", "GENERAL" },
-				{ "20", "CYCLICAL" }, { "64", "FINANCIAL" }, { "64", "HOLDING" }, { "58", "GENERAL" } };
+				{ "20", "CYCLICAL" }, { "64", "BANK_INSURANCE" }, { "64", "HOLDING" }, { "58", "GENERAL" } };
 		List<Map<String, Object>> companies = new ArrayList<>();
 		for (int i = 0; i < size; i++) {
 			String[] kind = kinds[i % kinds.length];
