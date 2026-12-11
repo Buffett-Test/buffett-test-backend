@@ -1,14 +1,23 @@
 package com.buffetttest.evaluation;
 
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.buffetttest.evaluation.EvaluationBatch.RunStatus;
@@ -18,12 +27,37 @@ import com.buffetttest.evaluation.EvaluationBatchStore.SmallTarget;
 @Service
 class WeeklyEvaluationRunner {
 
+	private static final Logger log = LoggerFactory.getLogger(WeeklyEvaluationRunner.class);
+
 	private final EvaluationBatchStore store;
 	private final EvaluationClients clients;
+	private final Clock clock;
+	private final Sleeper sleeper;
+	private final Duration pollInterval;
+	private final Duration largeMargin;
+
+	@Autowired
+	WeeklyEvaluationRunner(EvaluationBatchStore store, EvaluationClients clients,
+			@Value("${evaluation.small-poll-interval:PT10S}") Duration pollInterval,
+			@Value("${evaluation.large-margin:PT3H}") Duration largeMargin) {
+		this(store, clients, Clock.systemUTC(), duration -> Thread.sleep(duration), pollInterval, largeMargin);
+	}
 
 	WeeklyEvaluationRunner(EvaluationBatchStore store, EvaluationClients clients) {
+		this(store, clients, Clock.systemUTC(), duration -> Thread.sleep(duration), Duration.ofSeconds(10), Duration.ofHours(3));
+	}
+
+	WeeklyEvaluationRunner(EvaluationBatchStore store, EvaluationClients clients, Clock clock, Sleeper sleeper,
+			Duration pollInterval, Duration largeMargin) {
+		if (pollInterval.isNegative() || pollInterval.isZero() || largeMargin.isNegative()) {
+			throw new IllegalArgumentException("Small polling needs a positive interval and a non-negative Large margin");
+		}
 		this.store = store;
 		this.clients = clients;
+		this.clock = clock;
+		this.sleeper = sleeper;
+		this.pollInterval = pollInterval;
+		this.largeMargin = largeMargin;
 	}
 
 	Map<String, Object> prepare(EvaluationBatch batch, WeeklyEvaluationWindow window, LocalDate actualPriceDate,
@@ -69,6 +103,105 @@ class WeeklyEvaluationRunner {
 			// A transport failure may happen after the worker accepted the request.
 			return new SmallSubmission(null, ex.getClass().getSimpleName());
 		}
+	}
+
+	/**
+	 * Waits for the acknowledged Small jobs of the plan, builds one Large entry per selected company and submits the
+	 * first selection of the batch. Small results are collected until the publication cutoff minus the Large margin.
+	 * Returns empty when no company completed, so Large is not called for a batch without any document.
+	 */
+	Optional<SelectionStart> selectAfterSmall(WeeklyEvaluationPlan plan, Map<String, SmallSubmission> submissions) {
+		Instant deadline = plan.window().publicationCutoff().toInstant().minus(largeMargin);
+		List<SelectionEntry> entries = collectSmallResults(plan.batch(), plan.companyIds(), submissions, deadline);
+		if (entries.stream().noneMatch(entry -> entry.runStatus() == RunStatus.COMPLETED)) {
+			return Optional.empty();
+		}
+		String selectionId = "SEL-" + UUID.randomUUID();
+		String jobId = submitSelection(plan.batch(), null, selectionId, entries);
+		return Optional.of(new SelectionStart(selectionId, jobId, entries));
+	}
+
+	List<SelectionEntry> collectSmallResults(EvaluationBatch batch, List<String> companyIds,
+			Map<String, SmallSubmission> submissions, Instant deadline) {
+		store.requireInputs(batch);
+		Map<String, String> pending = new LinkedHashMap<>();
+		for (String companyId : companyIds) {
+			SmallSubmission submission = submissions.get(companyId);
+			if (submission != null && submission.jobId() != null) {
+				pending.put(companyId, submission.jobId());
+			}
+		}
+		Map<String, Map<String, Object>> finished = pollUntilFinished(pending, deadline);
+		List<SelectionEntry> entries = new ArrayList<>();
+		for (String companyId : companyIds) {
+			String jobId = pending.get(companyId);
+			if (jobId == null) {
+				// No snapshot, or the submission was never acknowledged: the company was not evaluated.
+				entries.add(new SelectionEntry(companyId, null, null, RunStatus.NOT_EVALUATED, null, null));
+				continue;
+			}
+			SmallTarget target = store.smallTarget(batch.batchId(), companyId);
+			if (!jobId.equals(target.jobId())) {
+				throw new IllegalStateException("The Small attempt of " + companyId + " changed while collecting results");
+			}
+			entries.add(entry(batch, companyId, target, finished.get(companyId)));
+		}
+		return entries;
+	}
+
+	private Map<String, Map<String, Object>> pollUntilFinished(Map<String, String> jobs, Instant deadline) {
+		Map<String, String> pending = new LinkedHashMap<>(jobs);
+		Map<String, Map<String, Object>> finished = new LinkedHashMap<>();
+		while (true) {
+			for (var it = pending.entrySet().iterator(); it.hasNext();) {
+				var job = it.next();
+				try {
+					Map<String, Object> state = clients.getJob(job.getValue());
+					if ("COMPLETED".equals(state.get("status")) || "FAILED".equals(state.get("status"))) {
+						finished.put(job.getKey(), state);
+						it.remove();
+					}
+				} catch (RuntimeException ex) {
+					// The job keeps its unknown state; it is retried until the deadline.
+					log.warn("Small job {} of {} could not be read ({})", job.getValue(), job.getKey(),
+							ex.getClass().getSimpleName());
+				}
+			}
+			Duration remaining = Duration.between(clock.instant(), deadline);
+			if (pending.isEmpty() || remaining.isNegative() || remaining.isZero()) {
+				return finished;
+			}
+			try {
+				sleeper.sleep(remaining.compareTo(pollInterval) < 0 ? remaining : pollInterval);
+			} catch (InterruptedException ex) {
+				Thread.currentThread().interrupt();
+				throw new IllegalStateException("Interrupted while waiting for Small jobs", ex);
+			}
+		}
+	}
+
+	private SelectionEntry entry(EvaluationBatch batch, String companyId, SmallTarget target, Map<String, Object> job) {
+		String evaluationId = target.evaluationId();
+		String snapshotId = target.snapshotId();
+		if (job == null) {
+			// Still queued or running, or unreadable, at the deadline.
+			return new SelectionEntry(companyId, evaluationId, snapshotId, RunStatus.NOT_EVALUATED, null, null);
+		}
+		if ("FAILED".equals(job.get("status"))) {
+			return new SelectionEntry(companyId, evaluationId, snapshotId, RunStatus.FAILED, null, null);
+		}
+		@SuppressWarnings("unchecked")
+		Map<String, Object> result = (Map<String, Object>) job.get("result");
+		String reason;
+		try {
+			Map<String, Object> snapshot = weeklySnapshot(snapshotId, store.requireInputs(batch));
+			reason = SmallResultCheck.reviewReason(batch, companyId, evaluationId, snapshotId, snapshot, result);
+		} catch (RuntimeException ex) {
+			reason = "검증에 쓸 고정 스냅샷을 조회하지 못함";
+		}
+		return reason == null
+				? new SelectionEntry(companyId, evaluationId, snapshotId, RunStatus.COMPLETED, result, null)
+				: new SelectionEntry(companyId, evaluationId, snapshotId, RunStatus.COMPLETED, null, reason);
 	}
 
 	String recoverSmall(EvaluationBatch batch, String companyId, String expectedEvaluationId) {
@@ -146,4 +279,11 @@ class WeeklyEvaluationRunner {
 	}
 
 	record SmallSubmission(String jobId, String submissionError) {}
+
+	record SelectionStart(String selectionId, String jobId, List<SelectionEntry> entries) {}
+
+	@FunctionalInterface
+	interface Sleeper {
+		void sleep(Duration duration) throws InterruptedException;
+	}
 }

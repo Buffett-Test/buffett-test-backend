@@ -3,6 +3,7 @@ package com.buffetttest.evaluation;
 import java.time.DayOfWeek;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -78,6 +79,16 @@ class WeeklyEvaluationScheduler {
 			long accepted = submissions.values().stream().filter(submission -> submission.jobId() != null).count();
 			log.info("Weekly evaluation {}: selected={}, snapshots={}, Small acknowledged={}",
 					batchId, plan.companyIds().size(), snapshots.size(), accepted);
+			var selection = runner.selectAfterSmall(plan, submissions);
+			if (selection.isEmpty()) {
+				log.warn("Weekly evaluation {} has no completed Small result; Large was not requested", batchId);
+				return;
+			}
+			var counts = new EnumMap<EvaluationBatch.RunStatus, Long>(EvaluationBatch.RunStatus.class);
+			selection.get().entries().forEach(entry -> counts.merge(entry.runStatus(), 1L, Long::sum));
+			long review = selection.get().entries().stream().filter(entry -> entry.reviewReason() != null).count();
+			log.info("Weekly evaluation {}: selection {} acknowledged as {} (entries {}, review {})",
+					batchId, selection.get().selectionId(), selection.get().jobId(), counts, review);
 		} catch (RuntimeException ex) {
 			// Claim stays recorded. A failed response can follow an accepted worker request.
 			log.error("Weekly evaluation {} stopped during dispatch ({})", batchId, ex.getClass().getSimpleName());

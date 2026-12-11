@@ -77,6 +77,61 @@
 
 점유 이력은 스냅샷 생성이나 작업의 성공을 뜻하지 않는다. 일부 스냅샷만 확보한 경우 확인된 대상만 접수한다. 실행 중 중단되면 평가 이력과 Processor 접수 상태를 확인한 뒤 복구 여부를 판단한다. 재기동 시 지난 주간 실행을 자동으로 보충하지 않는다. 실제 데이터 서비스 응답으로의 선별과 실제 Processor 실행은 통합 검증에 남아 있다. 정시 게시 확정은 B03·B04 인계 후 검증한다.
 
+## B02-03 스냅샷 → Small 병렬 → Large 선정
+
+일요일 실행은 점유 → 스냅샷 확보(`POST /v1/snapshots`) → 기업별 `snapshotId` 고정과 Small 병렬 접수 → Small 작업 수집 → Large 접수 순으로 이어진다(`WeeklyEvaluationScheduler.dispatch`, `WeeklyEvaluationRunner.selectAfterSmall`). Small 작업은 `publicationCutoff - evaluation.large-margin`(기본 3시간, 월요일 06:00 KST)까지 `evaluation.small-poll-interval`(기본 10초) 간격으로 조회한다. 첫 선정이므로 기대 선정 ID는 없고 새 `selectionId`(`SEL-` + UUID)로 `beginSelection` 후 접수한다.
+
+| 기업 상태 | Large 항목 |
+| --- | --- |
+| 스냅샷 실패, 또는 접수 응답을 받지 못함(`jobId` 없음) | `NOT_EVALUATED`, 기대 ID `null`. 결과가 불명확한 접수는 다시 제출하지 않는다 |
+| 마감까지 `QUEUED`·`RUNNING`, 또는 조회 실패 | `NOT_EVALUATED`, 고정된 평가·스냅샷 ID 유지 |
+| `FAILED` | `FAILED`, 고정된 ID 유지 |
+| `COMPLETED`이고 검증 통과 | `COMPLETED` + `evaluation`(Small 결과) |
+| `COMPLETED`이고 검증 실패 | `COMPLETED` + `evaluation: null` + `reviewReason`(Large가 `REVIEW_REQUIRED`로 집계) |
+
+- 검증(`SmallResultCheck`): 기업·평가 ID와 `meta` 일치, 응답 `snapshotId`와 배치에 고정된 스냅샷의 일치, 승인 조건 점검 ID와 배치 승인 목록의 일치, 근거 `references`의 `sourceId`가 `sources[]`에 있고 `path`가 스냅샷 안에서 해석되며 `path`와 같거나 그 상위인 가장 긴 `fieldSources` 키가 그 `sourceId`를 가리키는지(examples README "근거 경로에서 출처 찾기"). 고정 스냅샷을 조회하지 못해도 재검토로 보낸다. 핵심 수치의 값·기간·단위·산식과 가용 시점 대조는 B03-02에서 더한다.
+- 항목 순서는 계획의 기업 순서다. 완료한 Small이 하나도 없으면 Large를 부르지 않는다. 수집 중 기업의 Small 시도가 바뀌었으면(복구) 선정을 중단한다.
+- 실행 스레드는 수집 마감까지 대기한다(주간 작업 하나뿐인 스케줄러).
+
+### 검증 (2026-12-11, 기준 7c5e999)
+
+- 단위·계약 회귀: `WeeklyEvaluationSelectionTest` 6건(정상, 기업별 부분 실패 5종, 스냅샷 ID 불일치·근거 연결 실패의 `reviewReason`, 고정 스냅샷 조회 실패, Small 완료 0건, 수집 중 시도 교체)과 `SmallResultCheckTest` 6건. 실제 스냅샷 표본은 architecture `origin/main` 3017ee5의 `snapshot-real-005930.json`·`snapshot-real-105560.json`을 `src/test/resources/snapshot/`에 복사했다.
+- 로컬 격리 연동(`WeeklyEvaluationLiveTest`): 인계받은 버전이 아니라 로컬 체크아웃으로 실행했다. 이 브랜치로 빌드한 data-service와 로컬 Processor 7586bd4(가짜 모델)를 일회용 PostgreSQL 19에 붙였다. 2026-W49 배치(005930, 105560, 미수집 999999)에서 data-service가 두 스냅샷의 기존 ID와 999999의 `failed`를 돌려줬다. Small 두 건은 202·`jobId` 접수 후 `COMPLETED`였고, 결과의 `snapshotId`가 고정 ID와 일치했다. 같은 `evaluationId`로 다시 제출하면 같은 `jobId`가 돌아왔다. Large는 `COMPLETED`, `PARTIAL`이었다(total 3, compared 2, notEvaluated 1, reviewRequired 0). Processor `jobs` 테이블도 Small 2건, Large 1건으로 Backend 기록과 일치했다.
+- 실행 결과: `:evaluation-service:test :evaluation-service:bootJar --rerun-tasks` 종료 코드 0, 70건 통과, 실패 0, 스킵 0(PostgreSQL 이력 4건과 로컬 격리 연동 1건 포함).
+- 판정: 코드와 로컬 회귀는 통과했다. 스냅샷은 실제 수집 결과가 아니라 표본을 DB에 넣어 썼고, Processor 버전·주소·역할은 인계받지 않았다. 따라서 B02-03 체크는 아래 인계를 받아 같은 테스트를 다시 통과할 때 완료로 판정한다.
+
+### 로컬 격리 연동 테스트 준비
+
+위 PostgreSQL 이력 테스트의 일회용 컨테이너에 `data_b02_live`와 `processor_b02_live` DB를 더 만든다. Processor DB에는 `V001__processor_jobs.sql`과 런타임 전용 역할의 권한(Processor README)을 적용한다. data-service bootJar를 `SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:55432/data_b02_live?currentSchema=data`, `SERVER_ADDRESS=127.0.0.1`, `SERVER_PORT=18081`로 실행한다. 기동 후 두 표본을 `data.snapshot`에 넣는다. 실제 수집 스냅샷을 받으면 표본 대신 그것을 쓴다. Processor는 `PROCESSOR_DATABASE_URL`(런타임 역할)로 `uvicorn main:app --host 127.0.0.1 --port 18000`을 실행한다. `B02_LIVE_DATA_URL=http://127.0.0.1:18081`, `B02_LIVE_PROCESSOR_URL=http://127.0.0.1:18000`과 위 `B02_TEST_JDBC_*`를 설정하고 같은 Gradle 명령을 실행한다. 두 URL은 `127.0.0.1`만 허용한다.
+
+## B02 후속 작업: 인계와 결정 대기 (2026-12-11 기준)
+
+홈 서버 구축과 세부 결정은 아직 끝나지 않았다. 아래 항목은 B02 체크를 완료로 판정하거나 기본값을 확정하는 데 필요하다. B02-04와 B03의 로컬 개발·회귀는 이 항목들 없이 진행할 수 있다.
+
+### 팀원 A에게 받을 인계
+
+| # | 항목 | 받을 내용 | 필요한 곳 | 시점 |
+| --- | --- | --- | --- | --- |
+| 1 | 실제 수집 스냅샷 | 실제 수집으로 만든 배치 하나(`asOf`·`priceDate`)의 기업별 `snapshotId`. 수집 실패 기업과 사유, data-service 커밋 | B02-03 완료 판정(위 로컬 연동 테스트를 표본 대신 이것으로 재실행) | 수집 키는 확인됨. 12/19 이전 주간 배치로도 가능 |
+| 2 | Processor 인계 | 사용할 Processor 커밋, 평가 서비스가 쓸 `PROCESSOR_URL`, V001 적용 여부, 런타임 전용 역할과 `PROCESSOR_DATABASE_URL` 주입 방식(값은 기록하지 않음) | B02 완료 판정, M1 | M1(12/18) 전 |
+| 3 | 홈 서버 실행 환경 | 서비스 구성(Compose 등), 평가 서비스 배포 방식과 버전, DB·비밀 주입, 시각대(KST 스케줄), B가 결과·로그를 확인할 방법 | 실제 주간 실행, M1 실제 시연 증거 | **12/19(토) 09:00 수집과 12/20(일) 09:00 평가 전.** 늦으면 그 주 실제 실행 증거를 놓친다 |
+
+### 결정 대기 (이번 구현의 잠정값)
+
+| # | 결정 | 잠정값 | 바꾸면 영향 | 누구와 |
+| --- | --- | --- | --- | --- |
+| 1 | Small 수집 마감 | 월요일 09:00 − `evaluation.large-margin`(3시간) = 월 06:00 KST | 실제 모델의 Small·Large 소요 시간에 맞춰 조정. 짧으면 미완료 기업이 `NOT_EVALUATED`가 되어 PARTIAL로 게시가 막힌다 | 실제 모델(Q02) 확정 뒤 Processor 담당 |
+| 2 | Small 조회 간격 | `evaluation.small-poll-interval` 10초 | 운영 부하만 바뀐다 | 홈 서버 구성 뒤 |
+| 3 | 접수 응답이 없던 Small | 다시 제출하지 않고 `NOT_EVALUATED` | 같은 `evaluationId` 재제출은 Processor가 기존 작업을 돌려주므로 안전하다. 재확인하도록 바꾸면 PARTIAL이 줄어든다 | B02-04 복구 설계 때 |
+| 4 | 마감까지 끝나지 않은 Small | `NOT_EVALUATED`(고정 ID 유지) → 배치는 PARTIAL | 계약 v2상 PARTIAL은 게시 대상이 아니다. 그 주 결과를 내부 기록으로만 남길지, 관리자 재선정으로 이어갈지 정해야 한다 | B04 게시 경계, B07 관리자 |
+| 5 | 완료한 Small이 0건 | Large를 부르지 않고 기록만 남긴다 | 선정 결과가 없는 배치를 알림에서 어떻게 다룰지(공지 없음 또는 별도 안내) | B04 |
+| 6 | Large 요청 본문 보존 | 해시와 `jobId`만 저장 | 항목별 상태·`reviewReason`을 이력으로 조회하려면 본문 저장이 필요하다 | B02-04·B03-01 이력 설계 |
+| 7 | 근거 검증 범위 | ID·`meta`·스냅샷·승인 조건·근거 경로 연결까지. 값·기간·단위·산식·가용 시점은 미검증 | 미검증 문서도 Large에 전달된다. 게시 전 검산은 B03-02에서 한다 | B03 산식 결정과 함께 |
+
+### 그 밖의 연결 대기
+
+- **Large 결과의 검증·저장**: 이 단계는 접수와 `jobId` 저장까지다. 집계 재계산·저장·게시 판단은 B03·B04에서 한다.
+
 ## B02 검증 진입점
 
 Backend 루트에서 `.\gradlew.bat :evaluation-service:test :evaluation-service:bootJar`를 사용한다. 루프백 계약 테스트와 배치 조정 테스트는 기본 실행에 포함된다. PostgreSQL 이력 테스트는 별도로 준비한 테스트 전용 `buffett_b02_test`에서만 실행한다. `B02_TEST_JDBC_URL`은 5432보다 큰 포트를 사용하는 `127.0.0.1`의 PostgreSQL URL, `B02_TEST_JDBC_USER`와 `B02_TEST_JDBC_PASSWORD`는 해당 DB에만 접근하는 테스트 자격 증명이다. 실행할 때마다 생성한 스키마에서 Flyway를 적용하고, 테스트를 마치면 그 스키마를 정리한다. 환경 변수가 없으면 이 테스트는 건너뛴다.

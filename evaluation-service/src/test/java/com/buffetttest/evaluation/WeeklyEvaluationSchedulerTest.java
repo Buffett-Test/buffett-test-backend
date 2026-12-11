@@ -68,8 +68,8 @@ class WeeklyEvaluationSchedulerTest {
 		when(runner.prepare(BATCH, WINDOW, PLAN.priceDate(), PLAN.companyIds())).thenReturn(Map.of(
 				"snapshots", List.of(Map.of("companyId", "A", "snapshotId", "SN-A")),
 				"failed", List.of(Map.of("companyId", "B", "reason", "fixture unavailable"))));
-		when(runner.startSmallBatch(BATCH, Map.of("A", "SN-A")))
-				.thenReturn(Map.of("A", new WeeklyEvaluationRunner.SmallSubmission("JOB-A", null)));
+		var submissions = Map.of("A", new WeeklyEvaluationRunner.SmallSubmission("JOB-A", null));
+		when(runner.startSmallBatch(BATCH, Map.of("A", "SN-A"))).thenReturn(submissions);
 
 		scheduler.startWeeklyEvaluation(SUNDAY_NINE_KST);
 		scheduler.startWeeklyEvaluation(SUNDAY_NINE_KST);
@@ -79,6 +79,8 @@ class WeeklyEvaluationSchedulerTest {
 		calls.verify(store).claimWeeklyPlan(WINDOW, WINDOW.evaluationAt());
 		calls.verify(runner).prepare(BATCH, WINDOW, PLAN.priceDate(), PLAN.companyIds());
 		calls.verify(runner).startSmallBatch(BATCH, Map.of("A", "SN-A"));
+		// Company B has no snapshot; the runner reports it to Large as NOT_EVALUATED from the plan.
+		calls.verify(runner).selectAfterSmall(PLAN, submissions);
 		calls.verify(store).hasWeeklyPlan(WINDOW);
 		calls.verify(store).claimWeeklyPlan(WINDOW, WINDOW.evaluationAt());
 		verifyNoMoreInteractions(store, runner);

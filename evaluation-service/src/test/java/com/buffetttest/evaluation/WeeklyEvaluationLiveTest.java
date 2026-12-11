@@ -1,0 +1,147 @@
+package com.buffetttest.evaluation;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+
+import java.net.URI;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * B02-03 against a running data service and Processor on loopback. The data service must hold the two real
+ * architecture snapshots (asOf 2026-12-05 09:00 KST) and must not know company 999999. Runs only when
+ * B02_LIVE_DATA_URL, B02_LIVE_PROCESSOR_URL and the isolated B02_TEST_JDBC_* variables are set.
+ */
+@EnabledIfEnvironmentVariable(named = "B02_LIVE_PROCESSOR_URL", matches = ".+")
+class WeeklyEvaluationLiveTest {
+
+	private static final WeeklyEvaluationWindow WINDOW = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-06"));
+	private static final EvaluationBatch BATCH = new EvaluationBatch("2026-W49", WINDOW.asOf(), List.of());
+	private static final Map<String, String> PINNED = Map.of("005930", "SN-dec8bf785b3f824c", "105560", "SN-546d6a2cec0e7e0f");
+	private static final String UNKNOWN = "999999";
+
+	private Flyway flyway;
+	private JdbcClient jdbc;
+	private EvaluationBatchStore store;
+	private EvaluationClients clients;
+	private boolean migrated;
+
+	@BeforeEach
+	void connect() {
+		clients = new EvaluationClients(loopback("B02_LIVE_DATA_URL"), loopback("B02_LIVE_PROCESSOR_URL"));
+		String url = env("B02_TEST_JDBC_URL");
+		URI target = URI.create(url.substring("jdbc:".length()));
+		if (!url.startsWith("jdbc:postgresql://") || !"127.0.0.1".equals(target.getHost()) || target.getPort() <= 5432
+				|| !"/buffett_b02_test".equals(target.getPath()) || target.getRawQuery() != null) {
+			throw new IllegalArgumentException("Use the isolated buffett_b02_test database on a dedicated loopback port");
+		}
+		String schema = "b02_live_" + UUID.randomUUID().toString().replace("-", "");
+		flyway = Flyway.configure().dataSource(url, env("B02_TEST_JDBC_USER"), env("B02_TEST_JDBC_PASSWORD"))
+				.schemas(schema).defaultSchema(schema).cleanDisabled(false).load();
+		flyway.migrate();
+		migrated = true;
+		jdbc = JdbcClient.create(new DriverManagerDataSource(url + "?currentSchema=" + schema,
+				env("B02_TEST_JDBC_USER"), env("B02_TEST_JDBC_PASSWORD")));
+		store = new EvaluationBatchStore(jdbc, JsonMapper.builder().build());
+	}
+
+	@AfterEach
+	void clean() {
+		if (migrated) {
+			flyway.clean();
+		}
+	}
+
+	@Test
+	void sundayRunPinsSnapshotsCollectsSmallResultsAndSubmitsLarge() throws InterruptedException {
+		List<String> companies = List.of("005930", "105560", UNKNOWN);
+		store.stageWeeklyPlan(new WeeklyEvaluationPlan(BATCH, WINDOW, WINDOW.requestedPriceDate(), companies));
+		Instant sundayNine = WINDOW.evaluationAt().toInstant();
+		// Time flows from Sunday 09:00 KST so the collection deadline (Monday 06:00) is ahead.
+		Clock clock = Clock.offset(Clock.systemUTC(), Duration.between(Instant.now(), sundayNine));
+		var runner = new WeeklyEvaluationRunner(store, clients, clock, Thread::sleep, Duration.ofMillis(200), Duration.ofHours(3));
+		var scheduler = new WeeklyEvaluationScheduler(store, runner, mock(WeeklyScreeningPlanner.class));
+
+		scheduler.startWeeklyEvaluation(sundayNine);
+
+		// Snapshot IDs from the data service are pinned per company; the unknown company has no target.
+		var targets = jdbc.sql("""
+				SELECT target.company_id, target.snapshot_id, target.evaluation_id, attempt.job_id
+				FROM evaluation_batch_target target
+				JOIN evaluation_batch_small_attempt attempt ON attempt.evaluation_id = target.evaluation_id
+				ORDER BY target.company_id
+				""").query((rs, i) -> List.of(rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4))).list();
+		assertEquals(2, targets.size());
+		for (List<String> row : targets) {
+			assertEquals(PINNED.get(row.get(0)), row.get(1));
+			Map<String, Object> small = clients.getJob(row.get(3));
+			assertEquals("COMPLETED", small.get("status"));
+			Map<?, ?> result = (Map<?, ?>) small.get("result");
+			assertEquals(row.get(2), result.get("evaluationId"));
+			assertEquals(row.get(1), result.get("snapshotId"));
+			// Processor returns the existing job for a repeated evaluationId.
+			Map<String, Object> snapshot = clients.getSnapshot(row.get(1));
+			assertEquals(row.get(3), clients.submitSmall(BATCH, row.get(0), row.get(2), row.get(1), snapshot));
+			System.out.printf("B02-03 live Small %s snapshot=%s evaluation=%s job=%s status=%s comparability=%s%n",
+					row.get(0), row.get(1), row.get(2), row.get(3), small.get("status"),
+					((Map<?, ?>) result.get("comparability")).get("status"));
+		}
+
+		String selectionId = jdbc.sql("SELECT current_selection_id FROM evaluation_batch WHERE batch_id = :batch")
+				.param("batch", BATCH.batchId()).query(String.class).single();
+		assertNotNull(selectionId);
+		Map<String, Object> large = runner.currentSelectionJob(BATCH, selectionId);
+		for (int i = 0; i < 150 && !"COMPLETED".equals(large.get("status")) && !"FAILED".equals(large.get("status")); i++) {
+			Thread.sleep(200);
+			large = runner.currentSelectionJob(BATCH, selectionId);
+		}
+		assertEquals("COMPLETED", large.get("status"), String.valueOf(large.get("error")));
+		Map<?, ?> result = (Map<?, ?>) large.get("result");
+		Map<?, ?> counts = (Map<?, ?>) result.get("counts");
+		assertEquals(3, counts.get("total"));
+		assertEquals(1, counts.get("notEvaluated"));
+		assertEquals(0, counts.get("reviewRequired"));
+		assertEquals("PARTIAL", result.get("completion"));
+		Map<?, ?> unknown = ((List<?>) result.get("notCompared")).stream().map(Map.class::cast)
+				.filter(row -> UNKNOWN.equals(row.get("companyId"))).findFirst().orElseThrow();
+		assertEquals("NOT_EVALUATED", unknown.get("status"));
+		assertNull(unknown.get("evaluationId"));
+		System.out.printf("B02-03 live Large selection=%s job=%s completion=%s batchResult=%s counts=%s notCompared=%s%n",
+				selectionId, large.get("jobId"), result.get("completion"), result.get("batchResult"), counts,
+				result.get("notCompared"));
+		assertTrue(BATCH.matchesMeta(result.get("meta")));
+	}
+
+	private static String loopback(String name) {
+		String url = env(name);
+		if (!"127.0.0.1".equals(URI.create(url).getHost())) {
+			throw new IllegalArgumentException(name + " must point to a local loopback service");
+		}
+		return url;
+	}
+
+	private static String env(String name) {
+		String value = System.getenv(name);
+		if (value == null || value.isBlank()) {
+			throw new IllegalStateException(name + " is required");
+		}
+		return value;
+	}
+}
