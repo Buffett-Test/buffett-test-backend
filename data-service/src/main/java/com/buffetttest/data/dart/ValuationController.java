@@ -117,7 +117,7 @@ public class ValuationController {
 	/** priceDate: 배치 공통 종가 거래일(YYYYMMDD). asOf: 자료 마감(예 2026-12-19T09:00:00+09:00) */
 	@GetMapping("/v1/valuation")
 	public Map<String, Object> valuation(@RequestParam String stockCode, @RequestParam("priceDate") String requested, @RequestParam OffsetDateTime asOf) {
-		// 목요일이 휴장이면 직전 거래일 종가 (결정 기록 16절)
+		// 기준일(금요일)이 휴장이면 직전 거래일 종가 (결정 기록 16·36절)
 		String priceDate = krx.tradingDay(requested);
 		// 공시는 접수일 다음 날 00:00에 가용했다고 보므로 마감 전날까지 접수된 보고서를 쓴다
 		String baseDate = asOf.atZoneSameInstant(KST).toLocalDate().minusDays(1).format(YMD);

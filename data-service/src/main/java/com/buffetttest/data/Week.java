@@ -9,8 +9,8 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.TemporalAdjusters;
 
 /**
- * 주간 배치 기준 시각(결정 기록 15·17·19절). asOf = 그 시각 이전 가장 가까운 토요일 09:00 KST,
- * priceDate = 그 주 목요일(휴장이면 Krx.tradingDay로 앞당김), baseDate = 금요일(이 날까지 접수된 정기보고서 사용)
+ * 주간 배치 기준 시각(결정 기록 15·17·19·36절). asOf = 그 시각 이전 가장 가까운 토요일 09:00 KST,
+ * priceDate = 그 주 금요일(휴장이면 Krx.tradingDay로 앞당김. KRX는 다음 날 08:00 공개), baseDate = 금요일(이 날까지 접수된 정기보고서 사용)
  */
 public record Week(OffsetDateTime asOf, String priceDate, String baseDate) {
 
@@ -23,6 +23,6 @@ public record Week(OffsetDateTime asOf, String priceDate, String baseDate) {
 		if (sat.isAfter(k)) {
 			sat = sat.minusWeeks(1);
 		}
-		return new Week(sat.toOffsetDateTime(), sat.toLocalDate().minusDays(2).format(YMD), sat.toLocalDate().minusDays(1).format(YMD));
+		return new Week(sat.toOffsetDateTime(), sat.toLocalDate().minusDays(1).format(YMD), sat.toLocalDate().minusDays(1).format(YMD));
 	}
 }

@@ -37,7 +37,7 @@ class KrxTest {
 	@Test
 	void 아직_공개_전이면_거래일을_정하지_않는다() {
 		assertNull(Krx.lastTradingDay("20261217", d -> null));
-		// 전날이 거래일이어도 요청한 날이 공개 전이면 전날로 넘어가지 않는다(넘어가면 목요일 종가 대신 수요일 종가가 됨)
+		// 전날이 거래일이어도 요청한 날이 공개 전이면 전날로 넘어가지 않는다(넘어가면 금요일 종가 대신 목요일 종가가 됨)
 		assertNull(Krx.lastTradingDay("20261217", d -> d.equals("20261216") ? 2500 : null));
 	}
 }
