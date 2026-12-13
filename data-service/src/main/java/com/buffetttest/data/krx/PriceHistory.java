@@ -25,7 +25,7 @@ public final class PriceHistory {
 	private PriceHistory() {}
 
 	/** 과거 → 기준일 순 수정종가. 기준일 값은 실제 종가와 같다 */
-	static List<Double> adjusted(List<Day> h) {
+	public static List<Double> adjusted(List<Day> h) {
 		double[] adj = new double[h.size()];
 		adj[h.size() - 1] = h.getLast().close();
 		for (int i = h.size() - 1; i > 0; i--) {
