@@ -66,7 +66,7 @@
 
 ### B02-02 미확정·연결 대기
 
-- **지난주 후보 출처**: 게시 후보 기록은 B03/B04 게시 흐름에 생긴다. 그 전까지 `PreviousWeekCandidates`는 빈 목록을 돌려준다. 선별 로직의 포함·제외 사유 기록은 테스트로 검증했다.
+- **지난주 후보 출처**: B04에서 연결했다. `PreviousWeekCandidates`는 직전 배치의 게시 확정 기록(V8)이 `CANDIDATES`이면 그 후보 기업을 돌려준다. 텔레그램 게시 결과와 무관하다(결정 기록 30절). 선별 로직의 포함·제외 사유 기록은 테스트로 검증했다.
 - **선별 점수·가드의 평가 입력 전달**(§12): Small 계약 v2에 해당 필드가 없어 `screening` 기록에만 남긴다.
 - **조회 시간**: 데이터 서비스 배치 조회의 읽기 제한은 2분이다. 350개 실측 시간은 미확인이다.
 - **실제 30개 인수**: KRX 값이 있는 실제 350개 응답과 공유 환경 연결은 M1 통합 검증에서 확인한다.
@@ -242,7 +242,7 @@ Large가 `COMPLETED`이면 저장된 선정 요청과 결과를 대조해 두 �
   - 인용된 출처(`sourceId`·`kind`·`url`·`reportType`·`periodEnd`·`publishedAt`·`observationDate`·`availableBy`, 파생 출처의 입력 포함)
   - 기업명(`name`): 사전 선별 기록의 `selected[].name`. 이번에 선별 기록에 이름을 함께 저장하도록 했다. 이전 배치는 이름이 없다.
   - 넣지 않는 것: 내부 가치 범위(`valueRange`)·조건부 전망(`conditionalOutlook`, 예상 수익률), 가격 등급, 비교·시점 상태, 승인 조건 점검, 다른 기업의 판정·집계, 실행·모델 정보, 스냅샷 경로·기록 위치·버전 ID, 평가·스냅샷 ID, 선정되지 않은 기업.
-- **연결 대기**: 발급을 부르는 곳은 월요일 09:00 게시(B04, 아래 B03-04의 `publication`)다. 폐기를 부르는 관리자 경로는 B07에서 정한다. 웹(`/r/{token}`)과 Gateway가 이 API를 어떻게 부르는지는 B05·Gateway와 맞춘다.
+- **연결**: 발급은 월요일 09:00 게시(B04 `WeeklyPublication`)가 B03-04의 `publication`을 통해 부른다. 폐기를 부르는 관리자 경로는 B07에서 정한다. 웹(`/r/{token}`)과 Gateway가 이 API를 어떻게 부르는지는 B05·Gateway와 맞춘다.
 
 ### 검증 (2026-12-11, 기준 48d32ec + 작업 트리)
 
@@ -276,8 +276,58 @@ Large가 `COMPLETED`이면 저장된 선정 요청과 결과를 대조해 두 �
 
 ### B03-04 남은 점
 
-- 알림 서비스의 `POST /v1/publications` 구현과 발송·중복·`409`·`UNKNOWN`은 B04다.
+- 알림 서비스의 `POST /v1/publications` 구현과 발송·중복·`409`·`UNKNOWN`은 B04에서 구현했다(아래, `notification-service/README.md`).
 - 리포트 화면 필드는 웹 비공개 영역(B05)에서 확정한다. 바뀌면 `ReportBody`와 예시를 함께 고치고 이후 발급분부터 적용된다.
+
+## B04 월요일 09:00 게시 확정과 전달
+
+기준: architecture 결정 기록 30절(PR #26, 2026-12-11 팀원 B 확정), 시스템 구조 §4-1·§4-4, examples §3. 텔레그램 발송과 그 결과는 알림 서비스(`notification-service`)가 맡고, 평가 서비스는 게시 확정과 전달 결과만 남긴다.
+
+- **확정**(`WeeklyPublication`, `PublicationDecision`): 월요일 09:00 KST부터 5분마다(09:00–10:55) 돈다. 배치에 확정 기록이 없으면 정시에 현재였던 선정을 정시 기준으로 판정해 한 번 기록한다.
+  - B03-02 검산에서 `publishable: true` → 리포트를 발급하고 `CANDIDATES` 요청(B03-04 `publication`)
+  - `normalZeroCandidates: true` → 링크 없는 `NO_CANDIDATES` 요청
+  - 그 밖은 `HELD`: `NO_RESULT_BY_CUTOFF`(현재 선정 없음·정시 이후 저장), `NOT_VERIFIED`(검산 전 기록), `NOT_PUBLISHABLE`(미완료·부분 완료·실패·비교 불가·검산 문제, 검산 문제 목록 함께 저장. 리포트를 발급하지 못한 경우도 여기에 넣는다). 게시 요청을 보내지 않고 관리자 알림(`PUBLICATION_HELD`)을 한 번 보낸다.
+- **기록(V8 `evaluation_publication`)**: 배치당 한 행(`batch_id` 기본키). 확정 종류·`selectionId`·보류 사유와 문제 목록·보낸 요청 본문·확정 시각은 다시 쓸 수 없다. 전달 결과(`delivered_at` 또는 `delivery_failed_at`)만 한 번 추가한다. `CANDIDATES`는 `publishable` 선정, `NO_CANDIDATES`는 정상 0개 선정에만 DB가 허용한다. 삭제·`TRUNCATE` 불가.
+- **전달**(`NotificationClient`): 매 회차 `GET /v1/publications/{selectionId}`로 먼저 확인한다. `404 PUBLICATION_NOT_FOUND`일 때만 같은 본문을 `POST`하고, 응답이 없으면 다시 `GET`으로 확인한다. 알림 서비스가 가지고 있으면(`202`·`200`) 전달 완료. `4xx` 거절은 재시도하지 않고 전달 실패로 기록한다. 10:00까지 넘기지 못하면 전달 실패로 기록하고 관리자 알림(`DELIVERY_FAILED`)을 보낸다. 확정 기록은 그대로 둔다.
+- **재시작**: 09:00–10:00 사이에 재시작해도 다음 회차가 기록을 읽어 이어간다. 10:00까지 확정하지 못한 주는 기록하지 않는다(09:00 작업이 돌지 않은 주로 남는다). 그 주 배치 자체가 없으면 기록 없이 관리자에게 한 번 알린다.
+- **설정**: `notification.url`(`NOTIFICATION_URL`, 기본 `http://localhost:8083`).
+
+### 검증 (2026-12-13, 기준 ed5f78d + 작업 트리)
+
+- `PublicationDecisionTest` 4건: 게시 가능·정상 0개는 보류 아님, 정시까지 기록 없음·정시 이후 저장, 검산 전 기록, PARTIAL·검산 문제·비교 불가·Large 실패의 사유와 설명.
+- `WeeklyPublicationPostgresTest` 13건(격리 PostgreSQL + 루프백 알림 서비스 대역, 텔레그램 없음): 게시 가능 결과의 확정·리포트 링크가 담긴 요청 한 번 전달·다음 회차 재전달 없음·다음 주 지난주 후보, 정상 0개의 링크 없는 공지, PARTIAL·검산 문제의 보류와 게시 요청 0건·관리자 알림 1건(링크 없음)·리포트 미발급, 기록 없음과 정시 이후 저장의 보류, 검산 전 기록 보류, 09:00 전 무동작, 응답 유실 시 GET 확인 후 재전송 없음, 도착하지 않은 요청은 `404` 확인 뒤에만 재전송, 상태 조회 불가 시 전송 없음, 10:00까지 미전달의 실패 기록·관리자 알림 1건·이후 호출 없음, `409` 거절의 재시도 없음, 확정 기록 수정·삭제·중복 삽입 8종 거부.
+- 실행: 일회용 PostgreSQL 19(127.0.0.1:55432)로 `:evaluation-service:test :evaluation-service:bootJar --rerun-tasks` 종료 코드 0. 140건 중 135건 통과, 실패 0. 스킵 5건은 따로 띄운 서비스가 필요한 `WeeklyEvaluationLiveTest` 1건과 `PublicationHandOverLiveTest` 4건이다.
+
+### 두 서비스 연결 검증 (`PublicationHandOverLiveTest`)
+
+평가 서비스의 게시 확정이 실제로 실행 중인 알림 서비스를 거쳐 텔레그램 Bot API 대역까지 가는지 본다. 텔레그램 대역은 테스트가 루프백에 띄우고, 알림 서비스는 `TELEGRAM_API_URL`로 그 대역을 바라본다. 실제 텔레그램에는 아무것도 보내지 않는다. `B04_NOTIFICATION_URL`이 없으면 건너뛴다.
+
+위 PostgreSQL 준비에 이어 알림 서비스 jar를 같은 테스트 DB에 붙여 띄운 뒤 실행한다(`fake-token`은 대역용 값이며 실제 토큰을 넣지 않는다).
+
+```powershell
+.\gradlew.bat :notification-service:bootJar
+$env:SPRING_DATASOURCE_URL = 'jdbc:postgresql://127.0.0.1:55432/buffett_b02_test?currentSchema=notification'
+$env:SPRING_DATASOURCE_USERNAME = 'b02test'; $env:SPRING_DATASOURCE_PASSWORD = $pw
+$env:SERVER_PORT = '18083'; $env:TELEGRAM_API_URL = 'http://127.0.0.1:18999'
+$env:TELEGRAM_BOT_TOKEN = 'fake-token'; $env:TELEGRAM_CHANNEL_ID = '@b04-fake-channel'; $env:TELEGRAM_ADMIN_CHAT_ID = 'b04-fake-admin'
+Start-Process java -ArgumentList '-jar','notification-service\build\libs\notification-service-0.0.1-SNAPSHOT.jar'
+
+$env:B04_NOTIFICATION_URL = 'http://127.0.0.1:18083'; $env:B04_FAKE_TELEGRAM_PORT = '18999'
+.\gradlew.bat :evaluation-service:test --tests 'com.buffetttest.evaluation.PublicationHandOverLiveTest' --rerun-tasks
+```
+
+- 결과(2026-12-13, 기준 ed5f78d + 작업 트리): 종료 코드 0, `tests="4" skipped="0" failures="0"`.
+  - 후보 게시: 채널 대역에 한 번 도착했다. 본문은 `이번 주 관찰 후보 (2026-12-19 기준)`, `1. 회사명` 다음 줄 요약, 저장된 요청과 같은 `리포트:` 링크, 말미 고지 순이다. 링크 미리보기는 끔, `parse_mode` 없음. 상태 조회는 `POSTED`·`attempts` 1. 다음 회차 실행과 같은 요청 재전송(`202`) 뒤에도 발송은 1건이다.
+  - 정상 0개: `이번 주 신규 관찰 후보 없음` 공지, 링크 없음, 말미 고지, `POSTED`.
+  - 보류(PARTIAL·검산 문제): 관리자 채팅에만 `PUBLICATION_HELD`(선정 ID·`NOT_PUBLISHABLE`, 링크 없음, 말미 고지)가 갔다. 채널 발송 0건, 알림 서비스 조회 `404`.
+  - 텔레그램 응답 유실(대역이 `500`): `UNKNOWN`·`TELEGRAM_RESPONSE_LOST`, 관리자 채팅에 `TELEGRAM_UNKNOWN`(링크 없음). 다음 회차와 같은 요청 재전송 뒤에도 채널 발송은 1건이다.
+  - 알림 서비스 로그에 봇 토큰 값이 없음을 확인했다.
+- 처음 실행에서 후보 게시가 `400 INVALID_PUBLICATION`으로 거절됐다. 테스트 준비가 선별 기록 없이 계획만 저장해 리포트에 회사명이 빠졌기 때문이다. 운영 경로(`WeeklyScreeningPlanner`)는 선별 기록과 함께 저장하고 이름이 없으면 회사 ID로 채우므로, 테스트 준비를 운영과 같게 고쳤다.
+
+### B04 남은 점
+
+- 실제 텔레그램 채널·관리자 채팅 발송과 홈 서버 연결은 M1에서 확인한다(봇·채널·관리자 채팅 준비와 홈 서버 `.env` 설정은 팀원 A에게 요청 예정).
+- `FAILED`·`UNKNOWN`의 재게시 경로와 보류된 주의 관리자 재선정은 B07에서 정한다.
 
 ## B02 검증 진입점
 
@@ -285,7 +335,7 @@ Backend 루트에서 `.\gradlew.bat :evaluation-service:test :evaluation-service
 
 ### PostgreSQL 이력 테스트 준비
 
-테스트(`EvaluationBatchStorePostgresTest`)는 접속 전에 대상을 검사한다. 호스트는 `127.0.0.1`(`localhost` 불가), 포트는 5432 초과, DB 이름은 `buffett_b02_test`이어야 하며 URL에 쿼리나 사용자 정보를 넣지 않는다. 조건이 어긋나면 접속하지 않고 실패한다. 공유 DB·운영 DB·Compose 기본값(`localhost:5432/buffett`)은 쓰지 않는다. 스키마와 마이그레이션은 테스트가 실행마다 임의 스키마를 만들어 Flyway(V1–V7)로 적용하고 끝나면 지우므로 따로 준비하지 않는다.
+테스트(`EvaluationBatchStorePostgresTest`, `WeeklyPublicationPostgresTest`)는 접속 전에 대상을 검사한다. 호스트는 `127.0.0.1`(`localhost` 불가), 포트는 5432 초과, DB 이름은 `buffett_b02_test`이어야 하며 URL에 쿼리나 사용자 정보를 넣지 않는다. 조건이 어긋나면 접속하지 않고 실패한다. 공유 DB·운영 DB·Compose 기본값(`localhost:5432/buffett`)은 쓰지 않는다. 스키마와 마이그레이션은 테스트가 실행마다 임의 스키마를 만들어 Flyway(V1–V8)로 적용하고 끝나면 지우므로 따로 준비하지 않는다.
 
 Backend 루트의 PowerShell에서 일회용 컨테이너로 실행한다. 비밀번호는 실행할 때마다 만들고 파일이나 기록에 남기지 않는다.
 
@@ -306,4 +356,4 @@ Remove-Item Env:B02_TEST_JDBC_URL, Env:B02_TEST_JDBC_USER, Env:B02_TEST_JDBC_PAS
 
 - 이미지는 Compose와 같은 `postgres:19`다. 55432가 사용 중이면 5432보다 큰 다른 포트로 바꾸고 URL도 함께 바꾼다.
 - `--rerun-tasks`로 이전 결과의 재사용을 막는다.
-- 실행 여부는 `build/test-results/test/TEST-com.buffetttest.evaluation.EvaluationBatchStorePostgresTest.xml`의 `tests="11" skipped="0" failures="0"`로 확인한다. 건너뛰었다면 DB 테스트가 실행되지 않은 것이다.
+- 실행 여부는 `build/test-results/test/TEST-com.buffetttest.evaluation.EvaluationBatchStorePostgresTest.xml`의 `tests="13" skipped="0" failures="0"`와 `TEST-com.buffetttest.evaluation.WeeklyPublicationPostgresTest.xml`의 `tests="13" skipped="0" failures="0"`로 확인한다. 건너뛰었다면 DB 테스트가 실행되지 않은 것이다.

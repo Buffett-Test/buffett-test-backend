@@ -5,14 +5,19 @@ import java.util.List;
 import org.springframework.stereotype.Component;
 
 /**
- * Last week's published candidates (decision record §12: at most 3, included again every week).
- * The published-candidate record belongs to the B03/B04 publication flow, which does not exist yet,
- * so this returns no candidates until that record is connected here.
+ * Last week's candidates (decision record §12: at most 3, included again every week): the candidates of the previous
+ * batch's publication decision when it was {@code CANDIDATES}, whatever happened on Telegram (decision record §30).
  */
 @Component
 class PreviousWeekCandidates {
 
+	private final PublicationRecords records;
+
+	PreviousWeekCandidates(PublicationRecords records) {
+		this.records = records;
+	}
+
 	List<String> before(WeeklyEvaluationWindow window) {
-		return List.of();
+		return records.candidates(window.evaluationAt().minusWeeks(1));
 	}
 }

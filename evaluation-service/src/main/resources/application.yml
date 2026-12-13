@@ -24,6 +24,10 @@ processor:
 data:
   url: ${DATA_URL:http://localhost:8081}
 
+# Internal publication API (B04), reached on the internal network only.
+notification:
+  url: ${NOTIFICATION_URL:http://localhost:8083}
+
 # Private report links (B03-03). The key signs tokens and stays in the environment only; without it no report is
 # issued, while lookup of issued reports still works.
 report:
