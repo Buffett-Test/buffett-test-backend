@@ -38,11 +38,13 @@ DB_PASSWORD=... ./gradlew :data-service:bootRun
 고정 스냅샷 `SN-fixture-005930`이 데이터 서비스에 들어 있다. compose로 띄운 뒤:
 
 ```bash
-curl localhost:8080/api/data/v1/snapshots/SN-fixture-005930
+curl localhost:8081/v1/snapshots/SN-fixture-005930
 curl -X POST localhost:8080/api/evaluation/v1/smoke/small/SN-fixture-005930
 ```
 
 두 번째 호출은 게이트웨이 → 평가 서비스 → 데이터 서비스(스냅샷 조회) → AI 워커(가짜 Small 평가)를 거쳐 결과를 돌려준다. 평가 서비스 본체(B02)가 생기면 `/v1/smoke` 경로는 지운다.
+
+게이트웨이는 데이터 서비스의 `/v1/public/**`만 `/api/data/`로 연다. 관리자 API와 시세가 든 내부 API(`/v1/elements`, `/v1/snapshots` 등)는 로컬에서 8081로 직접 부른다(결정 기록 31절).
 
 ## 구성종목 갱신 (6·12월 정기 변경 때)
 
