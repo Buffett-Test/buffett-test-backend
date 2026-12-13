@@ -17,6 +17,7 @@ import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -60,11 +61,7 @@ public class MacroController {
 		List<Map<String, Object>> sources = new ArrayList<>();
 		for (Macro.Series s : Macro.SERIES) {
 			Raw raw = fetch(s, day);
-			List<Map<String, String>> rows = new ArrayList<>();
-			for (JsonNode r : raw.body().path("StatisticSearch").path("row")) {
-				rows.add(Map.of("TIME", r.path("TIME").asString(), "DATA_VALUE", r.path("DATA_VALUE").isNull() ? "" : r.path("DATA_VALUE").asString("")));
-			}
-			got.put(s.key(), rows);
+			got.put(s.key(), rows(raw));
 			String hash = sha256(raw.body().toString()).substring(0, 16);
 			sources.add(obj("sourceId", "S" + (sources.size() + 1), "kind", "ECOS", "versionId", "ecos-" + s.stat() + "-" + hash,
 					"series", s.name(), "availability", obj("availableBy", raw.fetchedAt().atZoneSameInstant(KST).format(SECONDS),
@@ -91,15 +88,47 @@ public class MacroController {
 
 	/** 기준일까지의 관측 구간을 받는다. 같은 요청은 다시 부르지 않는다 */
 	private Raw fetch(Macro.Series s, LocalDate day) throws InterruptedException {
+		return fetch(s, day, switch (s.cycle()) {
+			case "D" -> day.minusDays(30);
+			case "M" -> day.minusMonths(15);
+			default -> day.minusYears(2);
+		});
+	}
+
+	/** 공개 영역 시장 흐름(웹 화면 설계 5-3). 오늘(KST) 전 1년, 물가 상승률 계산에 1년을 더 받는다 */
+	// 첫 방문자가 ECOS 응답(약 20초)을 기다리지 않게 매일 아침 그날 요청을 미리 받아 둔다
+	@Scheduled(cron = "0 0 6 * * *", zone = "Asia/Seoul")
+	@GetMapping("/v1/public/macro")
+	public Map<String, Object> history() throws InterruptedException {
+		LocalDate day = LocalDate.now(KST);
+		Map<String, List<Map<String, String>>> got = new LinkedHashMap<>();
+		Map<String, String> fetchedAt = new LinkedHashMap<>();
+		for (Macro.Series s : Macro.SERIES) {
+			Raw raw = fetch(s, day, day.minusYears(2));
+			got.put(s.key(), rows(raw));
+			fetchedAt.put(s.key(), raw.fetchedAt().atZoneSameInstant(KST).format(SECONDS));
+		}
+		List<Map<String, Object>> series = Macro.history(got, day).stream().map(m -> {
+			Map<String, Object> out = new LinkedHashMap<>(m);
+			out.put("fetchedAt", fetchedAt.get(m.get("key")));
+			return out;
+		}).toList();
+		return obj("source", "한국은행 ECOS", "series", series);
+	}
+
+	private static List<Map<String, String>> rows(Raw raw) {
+		List<Map<String, String>> rows = new ArrayList<>();
+		for (JsonNode r : raw.body().path("StatisticSearch").path("row")) {
+			rows.add(Map.of("TIME", r.path("TIME").asString(), "DATA_VALUE", r.path("DATA_VALUE").isNull() ? "" : r.path("DATA_VALUE").asString("")));
+		}
+		return rows;
+	}
+
+	private Raw fetch(Macro.Series s, LocalDate day, LocalDate start) throws InterruptedException {
 		DateTimeFormatter f = switch (s.cycle()) {
 			case "D" -> DateTimeFormatter.BASIC_ISO_DATE;
 			case "M" -> DateTimeFormatter.ofPattern("yyyyMM");
 			default -> null;
-		};
-		LocalDate start = switch (s.cycle()) {
-			case "D" -> day.minusDays(30);
-			case "M" -> day.minusMonths(15);
-			default -> day.minusYears(2);
 		};
 		String from = f == null ? start.getYear() + "Q1" : start.format(f);
 		String to = f == null ? day.getYear() + "Q4" : day.format(f);

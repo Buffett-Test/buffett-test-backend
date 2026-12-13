@@ -45,4 +45,21 @@ class MacroTest {
 	void 전년_동월_지수가_없으면_물가_항목을_뺀다() {
 		assertEquals(List.of(), Macro.items(Map.of("CPI", List.of(row("202611", "102.5"))), AS_OF));
 	}
+
+	@Test
+	void 공개용_추이는_기준일_전_1년_관측이고_물가는_전년_동월_대비() {
+		Map<String, List<Map<String, String>>> got = Map.of(
+				"BASE_RATE", List.of(row("202511", "3"), row("202512", "2.75"), row("202611", "2.5"), row("202612", "2.25")),
+				"CPI", List.of(row("202510", "100"), row("202610", "102"), row("202511", "100"), row("202611", "103"), row("202612", "200")));
+		List<Map<String, Object>> series = Macro.history(got, AS_OF);
+		assertEquals(List.of(
+				Map.of("key", "BASE_RATE", "name", "기준금리", "unit", "RATIO", "points", List.of(
+						Map.of("period", "2025-12", "value", new BigDecimal("0.0275")), Map.of("period", "2026-11", "value", new BigDecimal("0.025")))),
+				Map.of("key", "KTB_3Y", "name", "국고채 3년 금리", "unit", "RATIO", "points", List.of()), // 값이 없어도 지표는 남김
+				Map.of("key", "USD_KRW", "name", "원/달러 환율", "unit", "KRW_PER_USD", "points", List.of()),
+				Map.of("key", "CPI", "name", "소비자물가 상승률(전년 동월 대비)", "unit", "RATIO", "points", List.of(
+						Map.of("period", "2026-10", "value", new BigDecimal("0.02")), Map.of("period", "2026-11", "value", new BigDecimal("0.03")))),
+				Map.of("key", "GDP_QOQ", "name", "GDP 성장률(실질, 계절조정 전기비)", "unit", "RATIO", "points", List.of())),
+				series);
+	}
 }

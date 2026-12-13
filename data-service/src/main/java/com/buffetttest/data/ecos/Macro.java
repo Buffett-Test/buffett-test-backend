@@ -46,40 +46,66 @@ final class Macro {
 	static List<Map<String, Object>> items(Map<String, List<Map<String, String>>> got, LocalDate asOf) {
 		List<Map<String, Object>> out = new ArrayList<>();
 		for (Series s : SERIES) {
-			List<Map<String, String>> rows = got.getOrDefault(s.key(), List.of()).stream()
-					.filter(r -> r.get("DATA_VALUE") != null && !r.get("DATA_VALUE").isBlank())
-					.filter(r -> periodEnd(s.cycle(), r.get("TIME")).isBefore(asOf))
-					.sorted((a, b) -> a.get("TIME").compareTo(b.get("TIME"))).toList();
+			List<Map<String, String>> rows = valid(got.getOrDefault(s.key(), List.of())).stream()
+					.filter(r -> periodEnd(s.cycle(), r.get("TIME")).isBefore(asOf)).toList();
 			if (rows.isEmpty()) {
 				continue;
 			}
 			Map<String, String> last = rows.getLast();
-			BigDecimal v = new BigDecimal(last.get("DATA_VALUE"));
-			BigDecimal value;
-			String unit = "RATIO";
-			switch (s.unit()) {
-				case "PERCENT" -> value = v.movePointLeft(2).stripTrailingZeros();
-				case "INDEX_YOY" -> {
-					String yearAgo = (Integer.parseInt(last.get("TIME").substring(0, 4)) - 1) + last.get("TIME").substring(4);
-					BigDecimal prev = rows.stream().filter(r -> r.get("TIME").equals(yearAgo)).map(r -> new BigDecimal(r.get("DATA_VALUE")))
-							.findFirst().orElse(null);
-					if (prev == null) {
-						continue;
-					}
-					value = PriceHistory.ratio(v.doubleValue() / prev.doubleValue() - 1);
-				}
-				default -> {
-					value = v.stripTrailingZeros();
-					unit = s.unit();
-				}
+			BigDecimal value = value(s, last, rows);
+			if (value == null) {
+				continue;
 			}
 			Map<String, Object> item = new LinkedHashMap<>();
 			item.put("name", s.name());
-			item.put("value", value.scale() < 0 ? value.setScale(0) : value);
-			item.put("unit", unit);
+			item.put("value", value);
+			item.put("unit", unit(s));
 			item.put("period", label(s.cycle(), last.get("TIME")));
 			out.add(item);
 		}
 		return out;
+	}
+
+	/** 공개 영역 시장 흐름: 기준일 전에 끝난 최근 1년 관측. 값이 없는 지표도 빈 points로 남긴다 */
+	static List<Map<String, Object>> history(Map<String, List<Map<String, String>>> got, LocalDate asOf) {
+		List<Map<String, Object>> out = new ArrayList<>();
+		for (Series s : SERIES) {
+			List<Map<String, String>> rows = valid(got.getOrDefault(s.key(), List.of()));
+			List<Map<String, Object>> points = new ArrayList<>();
+			for (Map<String, String> r : rows) {
+				LocalDate end = periodEnd(s.cycle(), r.get("TIME"));
+				BigDecimal v = end.isBefore(asOf) && !end.isBefore(asOf.minusYears(1)) ? value(s, r, rows) : null;
+				if (v != null) {
+					points.add(Map.of("period", label(s.cycle(), r.get("TIME")), "value", v));
+				}
+			}
+			out.add(Map.of("key", s.key(), "name", s.name(), "unit", unit(s), "points", points));
+		}
+		return out;
+	}
+
+	private static List<Map<String, String>> valid(List<Map<String, String>> rows) {
+		return rows.stream().filter(r -> r.get("DATA_VALUE") != null && !r.get("DATA_VALUE").isBlank())
+				.sorted((a, b) -> a.get("TIME").compareTo(b.get("TIME"))).toList();
+	}
+
+	private static String unit(Series s) {
+		return s.unit().equals("PERCENT") || s.unit().equals("INDEX_YOY") ? "RATIO" : s.unit();
+	}
+
+	/** 한 관측의 값. 퍼센트는 소수, 지수는 전년 같은 시점 대비 상승률(없으면 null) */
+	private static BigDecimal value(Series s, Map<String, String> r, List<Map<String, String>> rows) {
+		BigDecimal v = new BigDecimal(r.get("DATA_VALUE"));
+		BigDecimal value = switch (s.unit()) {
+			case "PERCENT" -> v.movePointLeft(2).stripTrailingZeros();
+			case "INDEX_YOY" -> {
+				String yearAgo = (Integer.parseInt(r.get("TIME").substring(0, 4)) - 1) + r.get("TIME").substring(4);
+				BigDecimal prev = rows.stream().filter(x -> x.get("TIME").equals(yearAgo)).map(x -> new BigDecimal(x.get("DATA_VALUE")))
+						.findFirst().orElse(null);
+				yield prev == null ? null : PriceHistory.ratio(v.doubleValue() / prev.doubleValue() - 1);
+			}
+			default -> v.stripTrailingZeros();
+		};
+		return value == null || value.scale() >= 0 ? value : value.setScale(0);
 	}
 }
