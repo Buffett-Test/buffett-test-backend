@@ -47,6 +47,11 @@ public class ElementsController {
 
 	@GetMapping("/v1/elements")
 	public Map<String, Object> elements(@RequestParam String stockCode, @RequestParam String baseDate) {
+		return elements(stockCode, baseDate, true);
+	}
+
+	/** full이 false면 ①③⑨⑫만 만든다: ⑮(KRX 상장주식수)·원문 발췌를 건너뛴다 (공개 영역용) */
+	Map<String, Object> elements(String stockCode, String baseDate, boolean full) {
 		String corp = jdbc.sql("SELECT corp_code FROM dart_corp WHERE stock_code = ?").param(stockCode)
 				.query(String.class).optional()
 				.orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "고유번호 없음: " + stockCode));
@@ -147,6 +152,12 @@ public class ElementsController {
 		governance.put("changes", Elements.holderChanges(changeRows, since));
 		governance.put("relatedTransactions", null);
 		fieldSources.put("/sections/governance", governanceIds);
+		Map<String, Object> sections = obj("coreFinancials", core, "shareholderReturns", returns, "audit", audit, "governance", governance);
+		if (!full) {
+			return obj("companyId", stockCode, "baseDate", baseDate,
+					"basis", obj("consolidation", fs.equals("CFS") ? "CONSOLIDATED" : "SEPARATE", "currency", "KRW", "amountUnit", "WON"),
+					"sources", sources, "fieldSources", fieldSources, "sections", sections, "issues", issues);
+		}
 
 		// ⑮ 금융업은 API가 값을 주지 않을 수 있다 → NOT_FOUND (원문 XII 보충은 A01-04)
 		Map<String, Object> holdings;
@@ -163,6 +174,7 @@ public class ElementsController {
 		}
 
 		// ②④⑤⑥⑦⑧⑩⑪⑬⑭ 원문 발췌와 ③⑨⑫ 원문 보충. ReportSummarizer가 이걸로 요약·값을 만든다
+		sections.put("listedHoldings", holdings);
 		Map<Period, ReportDocument> docs = new HashMap<>();
 		java.util.function.Function<Period, Excerpts.Doc> doc = period -> period == null ? null : new Excerpts.Doc(
 				docs.computeIfAbsent(period, k -> ReportDocument.fromZip(dart.document(got.get(k).rceptNo()), got.get(k).rceptNo())), ids.get(period));
@@ -172,8 +184,7 @@ public class ElementsController {
 		return obj("companyId", stockCode, "baseDate", baseDate,
 				"basis", obj("consolidation", fs.equals("CFS") ? "CONSOLIDATED" : "SEPARATE", "currency", "KRW", "amountUnit", "WON"),
 				"sources", sources, "fieldSources", fieldSources,
-				"sections", obj("coreFinancials", core, "shareholderReturns", returns, "audit", audit,
-						"governance", governance, "listedHoldings", holdings),
+				"sections", sections,
 				"excerpts", excerpts, "issues", issues);
 	}
 
