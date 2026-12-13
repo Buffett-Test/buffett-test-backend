@@ -138,4 +138,13 @@ class LabelsTest {
 		assertEquals("CYCLICAL", Labels.companyType("CYCLICAL", List.of(Map.of("label", "기타"), Map.of("label", "제약"))));
 		assertEquals("GENERAL", Labels.companyType("GENERAL", List.of(Map.of("label", "기타"))));
 	}
+
+	@Test
+	void 가전_휴대폰과_전력_가스도_표준_라벨() {
+		var out = Labels.select(List.of(
+				seg("가전·휴대폰", "DX 부문", "300,000", "백만원", "| DX 부문 | 300,000 |"),
+				seg("전력·가스", "DS 부문", "600,000", "백만원", "| DS 부문 | 600,000 |")), EVIDENCE);
+		assertEquals(List.of("전력·가스", "가전·휴대폰"), labels(out).stream().map(m -> m.get("label")).toList());
+		assertEquals(List.of(), out.get("issues"));
+	}
 }
