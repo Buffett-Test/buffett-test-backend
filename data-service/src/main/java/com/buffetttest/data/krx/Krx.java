@@ -78,7 +78,7 @@ public class Krx {
 	}
 
 	/**
-	 * requested 이하 가장 가까운 거래일. 휴장일(행 0)은 건너뛰고(결정 기록 16절: 목요일 휴장이면 직전 거래일 종가),
+	 * requested 이하 가장 가까운 거래일. 휴장일(행 0)은 건너뛰고(결정 기록 16·36절: 기준일(금요일) 휴장이면 직전 거래일 종가),
 	 * 아직 모르는 날(rowsOn이 null)을 만나면 null. 최대 열흘 전까지 본다
 	 */
 	static String lastTradingDay(String requested, java.util.function.Function<String, Integer> rowsOn) {

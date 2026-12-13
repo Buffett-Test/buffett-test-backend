@@ -50,7 +50,7 @@ class SnapshotsTest {
 				"issues", List.of(obj("code", "POST_DEADLINE_CORRECTION", "data", "alotMatter", "rceptNo", "1", "message", "m")));
 	}
 
-	// /v1/valuation: 같은 3분기보고서가 S1, KRX가 S2. 목요일 휴장이라 priceDate가 하루 당겨짐
+	// /v1/valuation: 같은 3분기보고서가 S1, KRX가 S2. 기준일 휴장이라 priceDate가 하루 당겨짐
 	static Map<String, Object> valuation() {
 		return obj("companyId", "005930", "asOf", "2026-12-19T09:00:00+09:00", "priceDate", "2026-12-16",
 				"sources", List.of(dart("S1", "20261114000123", "2026-09-30"),
