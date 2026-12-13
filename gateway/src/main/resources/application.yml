@@ -12,7 +12,8 @@ spring:
             - id: data
               uri: ${DATA_URL:http://localhost:8081}
               predicates:
-                - Path=/api/data/**
+                # 공개 API만 연다. 관리자·시세 API는 내부망 전용(결정 기록 31절)
+                - Path=/api/data/v1/public/**
               filters:
                 - StripPrefix=2
             - id: evaluation
