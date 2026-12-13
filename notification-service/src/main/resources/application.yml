@@ -14,4 +14,6 @@ spring:
 
 telegram:
   bot-token: ${TELEGRAM_BOT_TOKEN:}
-  chat-id: ${TELEGRAM_CHAT_ID:}
+  channel-id: ${TELEGRAM_CHANNEL_ID:}
+  # Separate admin chat for held, undelivered, failed and unknown publications (decision record §30).
+  admin-chat-id: ${TELEGRAM_ADMIN_CHAT_ID:}
