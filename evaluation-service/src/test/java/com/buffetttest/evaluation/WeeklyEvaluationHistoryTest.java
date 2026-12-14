@@ -23,6 +23,7 @@ import static org.mockito.Mockito.when;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
@@ -43,6 +44,8 @@ import com.buffetttest.evaluation.WeeklyEvaluationRunner.SmallSubmission;
 class WeeklyEvaluationHistoryTest {
 
 	private static final String SAMSUNG = "005930";
+	/** Trading day of the real W49 snapshots (Thursday 12/03, taken before the Friday close): earlier than the requested Friday, as after a holiday. */
+	private static final LocalDate PRICE_DATE = LocalDate.parse("2026-12-03");
 	private static final String ROW = "/sections/coreFinancials/rows/0";
 	private static final Instant CUTOFF = WINDOW.publicationCutoff().toInstant();
 	private static final Map<String, Object> FAILED = Map.of("jobId", "JOB-old", "status", "FAILED",
@@ -55,7 +58,7 @@ class WeeklyEvaluationHistoryTest {
 			duration -> now.set(now.get().plus(duration)), Duration.ofMinutes(10), Duration.ofHours(3), Duration.ofHours(24));
 
 	{
-		when(store.requireInputs(BATCH)).thenReturn(WINDOW.requestedPriceDate());
+		when(store.requireInputs(BATCH)).thenReturn(PRICE_DATE);
 		when(clients.getSnapshot(SNAPSHOT_ID)).thenReturn(SmallResultCheckTest.snapshot(SAMSUNG));
 		when(clients.submitSelection(anyMap())).thenReturn("JOB-large-new");
 	}
@@ -187,7 +190,7 @@ class WeeklyEvaluationHistoryTest {
 	}
 
 	private static WeeklyEvaluationPlan plan() {
-		return new WeeklyEvaluationPlan(BATCH, WINDOW, WINDOW.requestedPriceDate(), List.of(SAMSUNG));
+		return new WeeklyEvaluationPlan(BATCH, WINDOW, PRICE_DATE, List.of(SAMSUNG));
 	}
 
 	private static Map<String, Object> meta() {

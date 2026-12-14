@@ -19,6 +19,7 @@ spring:
             - id: evaluation
               uri: ${EVALUATION_URL:http://localhost:8082}
               predicates:
-                - Path=/api/evaluation/**
+                # 리포트 조회만 연다. 스모크·상태 확인 등은 내부망 전용(결정 기록 31절)
+                - Path=/api/evaluation/v1/reports/**
               filters:
                 - StripPrefix=2

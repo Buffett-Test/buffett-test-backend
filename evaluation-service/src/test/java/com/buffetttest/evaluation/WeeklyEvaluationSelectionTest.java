@@ -22,6 +22,7 @@ import static org.mockito.Mockito.when;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
@@ -41,7 +42,9 @@ import com.buffetttest.evaluation.WeeklyEvaluationRunner.SmallSubmission;
 class WeeklyEvaluationSelectionTest {
 
 	private static final String SAMSUNG = "005930";
-	private static final String KB = "105560";
+	/** Trading day of the real W49 snapshots (Thursday 12/03, taken before the Friday close): earlier than the requested Friday, as after a holiday. */
+	private static final LocalDate PRICE_DATE = LocalDate.parse("2026-12-03");
+	private static final String KB ="105560";
 	private static final String KB_SNAPSHOT = "SN-546d6a2cec0e7e0f";
 	private static final String ROW = "/sections/coreFinancials/rows/0";
 	private static final Instant SUNDAY_NINE = WINDOW.evaluationAt().toInstant();
@@ -58,7 +61,7 @@ class WeeklyEvaluationSelectionTest {
 			}, Duration.ofMinutes(1), Duration.ofHours(3));
 
 	{
-		when(store.requireInputs(BATCH)).thenReturn(WINDOW.requestedPriceDate());
+		when(store.requireInputs(BATCH)).thenReturn(PRICE_DATE);
 		when(clients.getSnapshot(SNAPSHOT_ID)).thenReturn(SmallResultCheckTest.snapshot(SAMSUNG));
 		when(clients.getSnapshot(KB_SNAPSHOT)).thenReturn(SmallResultCheckTest.snapshot(KB));
 		when(clients.submitSelection(anyMap())).thenReturn("JOB-large");
@@ -200,7 +203,7 @@ class WeeklyEvaluationSelectionTest {
 	}
 
 	private static WeeklyEvaluationPlan plan(String... companies) {
-		return new WeeklyEvaluationPlan(BATCH, WINDOW, WINDOW.requestedPriceDate(), List.of(companies));
+		return new WeeklyEvaluationPlan(BATCH, WINDOW, PRICE_DATE, List.of(companies));
 	}
 
 	private static Map<String, SmallSubmission> submissions(String... companyAndJob) {
