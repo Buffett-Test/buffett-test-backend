@@ -75,7 +75,7 @@ class EvaluationBatchStorePostgresTest {
 		jdbc = JdbcClient.create(dataSource);
 		transaction = new TransactionTemplate(new JdbcTransactionManager(dataSource));
 		store = new EvaluationBatchStore(jdbc, JsonMapper.builder().build());
-		store.register(BATCH, LocalDate.parse("2026-12-17"));
+		store.register(BATCH, LocalDate.parse("2026-12-18"));
 	}
 
 	@AfterEach
@@ -88,7 +88,7 @@ class EvaluationBatchStorePostgresTest {
 	@Test
 	void screenedPlanKeepsItsScreeningRecordAndIsDetectedBeforeTheClaim() {
 		WeeklyEvaluationWindow window = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-20"));
-		WeeklyEvaluationPlan plan = new WeeklyEvaluationPlan(BATCH, window, LocalDate.parse("2026-12-17"), List.of("B", "A"));
+		WeeklyEvaluationPlan plan = new WeeklyEvaluationPlan(BATCH, window, LocalDate.parse("2026-12-18"), List.of("B", "A"));
 		Map<String, Object> screening = Map.of("target", 30, "shortfall", Map.of("count", 28, "reason", "only 2 eligible"));
 		assertTrue(!store.hasWeeklyPlan(window));
 
@@ -104,11 +104,11 @@ class EvaluationBatchStorePostgresTest {
 	@Test
 	void weeklyPlanHasOneClaimEvenWhenTwoSchedulersReachTheSameSunday() throws Exception {
 		WeeklyEvaluationWindow window = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-20"));
-		WeeklyEvaluationPlan plan = new WeeklyEvaluationPlan(BATCH, window, LocalDate.parse("2026-12-17"), List.of("A", "B"));
+		WeeklyEvaluationPlan plan = new WeeklyEvaluationPlan(BATCH, window, LocalDate.parse("2026-12-18"), List.of("A", "B"));
 		transaction.executeWithoutResult(status -> store.stageWeeklyPlan(plan));
 		transaction.executeWithoutResult(status -> store.stageWeeklyPlan(plan));
 		assertThrows(IllegalStateException.class, () -> transaction.executeWithoutResult(status ->
-				store.stageWeeklyPlan(new WeeklyEvaluationPlan(BATCH, window, LocalDate.parse("2026-12-17"), List.of("B")))));
+				store.stageWeeklyPlan(new WeeklyEvaluationPlan(BATCH, window, LocalDate.parse("2026-12-18"), List.of("B")))));
 		assertTrue(store.claimWeeklyPlan(window, window.evaluationAt().minusSeconds(1)).isEmpty());
 
 		try (var workers = Executors.newFixedThreadPool(2)) {
