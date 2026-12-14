@@ -154,7 +154,7 @@ class PublicationHandOverLiveTest {
 				"https://buffett.example", clock);
 		// As the weekly screening stages it: the screening record carries the company name the post shows.
 		transaction.executeWithoutResult(status -> store.stageWeeklyPlan(
-				new WeeklyEvaluationPlan(BATCH, WINDOW, LocalDate.parse("2026-12-17"), List.of("A")),
+				new WeeklyEvaluationPlan(BATCH, WINDOW, LocalDate.parse("2026-12-18"), List.of("A")),
 				Map.of("selected", List.of(Map.of("companyId", "A", "name", COMPANY)))));
 		publication = new WeeklyPublication(store, records, reports, new NotificationClient(notificationUrl), clock);
 		sent.clear();

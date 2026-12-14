@@ -436,7 +436,7 @@ class WeeklyScreeningTest {
 
 	static Map<String, Object> body(List<Map<String, Object>> companies, List<Map<String, Object>> failed) {
 		Map<String, Object> body = new LinkedHashMap<>();
-		body.put("priceDate", "2026-12-17");
+		body.put("priceDate", "2026-12-18");
 		body.put("asOf", "2026-12-19T09:00:00+09:00");
 		body.put("companies", companies);
 		body.put("failed", failed);

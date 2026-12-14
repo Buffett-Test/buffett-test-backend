@@ -42,7 +42,7 @@ import com.buffetttest.evaluation.WeeklyEvaluationRunner.SmallSubmission;
 class WeeklyEvaluationSelectionTest {
 
 	private static final String SAMSUNG = "005930";
-	/** Trading day of the real W49 snapshots (Thursday 12/03, taken before the Friday close): earlier than the requested Friday, as after a holiday. */
+	/** Trading day of the real W49 snapshots: captured on 12/03 under the Thursday rule, before decision record §36 moved it to Friday. Earlier than the requested Friday, as after a holiday. */
 	private static final LocalDate PRICE_DATE = LocalDate.parse("2026-12-03");
 	private static final String KB ="105560";
 	private static final String KB_SNAPSHOT = "SN-546d6a2cec0e7e0f";

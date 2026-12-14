@@ -68,10 +68,10 @@ class EvaluationClientsTest {
 				 "failed":[{"companyId":"B","reason":"missing fixture"}]}
 				""");
 
-		Map<String, Object> result = clients.prepareSnapshots(WINDOW, WINDOW.requestedPriceDate().minusDays(1), List.of("A", "B"));
+		Map<String, Object> result = clients.prepareSnapshots(WINDOW, WINDOW.requestedPriceDate(), List.of("A", "B"));
 
 		assertEquals(AS_OF, request.get().path("asOf").asString());
-		assertEquals("2026-12-17", request.get().path("priceDate").asString());
+		assertEquals("2026-12-18", request.get().path("priceDate").asString());
 		assertEquals(JSON.readTree("[\"A\",\"B\"]"), request.get().path("companyIds"));
 		assertEquals(List.of(Map.of("companyId", "B", "reason", "missing fixture")), result.get("failed"));
 	}

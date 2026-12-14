@@ -116,7 +116,7 @@ class WeeklyPublicationPostgresTest {
 		reports = new ReportService(store, new ReportStore(jdbc, JSON), clients, new ReportTokens(ReportTest.KEY),
 				"https://buffett.example", clock);
 		transaction.executeWithoutResult(status ->
-				store.stageWeeklyPlan(new WeeklyEvaluationPlan(BATCH, WINDOW, LocalDate.parse("2026-12-17"), List.of("A"))));
+				store.stageWeeklyPlan(new WeeklyEvaluationPlan(BATCH, WINDOW, LocalDate.parse("2026-12-18"), List.of("A"))));
 		startNotification();
 		publication = new WeeklyPublication(store, records, reports,
 				new NotificationClient("http://127.0.0.1:" + notification.getAddress().getPort()), clock);

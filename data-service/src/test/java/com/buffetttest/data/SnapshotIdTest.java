@@ -42,7 +42,7 @@ class SnapshotIdTest {
 		other.put("createdAt", "2026-12-19T10:00:00+09:00");
 		other.put("snapshotId", "SN-anything");
 		assertEquals(id, SnapshotId.of(other));
-		other.put("priceDate", "2026-12-18");
+		other.put("priceDate", "2026-12-11");
 		assertEquals(false, id.equals(SnapshotId.of(other)));
 	}
 
