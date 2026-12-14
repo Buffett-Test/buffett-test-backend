@@ -36,6 +36,8 @@ class WeeklyEvaluationLiveTest {
 	private static final EvaluationBatch BATCH = new EvaluationBatch("2026-W49", WINDOW.asOf(), List.of());
 	private static final Map<String, String> PINNED = Map.of("005930", "SN-dec8bf785b3f824c", "105560", "SN-546d6a2cec0e7e0f");
 	private static final String UNKNOWN = "999999";
+	/** Trading day of the two real snapshots: captured on 12/03 under the Thursday rule, before decision record §36 moved it to Friday. Earlier than the requested Friday, as after a holiday. */
+	private static final LocalDate PRICE_DATE = LocalDate.parse("2026-12-03");
 
 	private Flyway flyway;
 	private JdbcClient jdbc;
@@ -72,7 +74,7 @@ class WeeklyEvaluationLiveTest {
 	@Test
 	void sundayRunPinsSnapshotsCollectsSmallResultsAndSubmitsLarge() throws InterruptedException {
 		List<String> companies = List.of("005930", "105560", UNKNOWN);
-		store.stageWeeklyPlan(new WeeklyEvaluationPlan(BATCH, WINDOW, WINDOW.requestedPriceDate(), companies));
+		store.stageWeeklyPlan(new WeeklyEvaluationPlan(BATCH, WINDOW, PRICE_DATE, companies));
 		Instant sundayNine = WINDOW.evaluationAt().toInstant();
 		// Time flows from Sunday 09:00 KST so the collection deadline (Monday 06:00) is ahead.
 		Clock clock = Clock.offset(Clock.systemUTC(), Duration.between(Instant.now(), sundayNine));
