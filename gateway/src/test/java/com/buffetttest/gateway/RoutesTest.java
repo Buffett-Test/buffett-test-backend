@@ -18,7 +18,7 @@ import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-/** 데이터 서비스는 공개 API만 밖에 연다(결정 기록 31절, KRX 약관 제11조②). */
+/** 데이터 서비스는 공개 API만, 평가 서비스는 리포트 조회만 밖에 연다(결정 기록 31절, KRX 약관 제11조②). */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class RoutesTest {
 
@@ -43,6 +43,7 @@ class RoutesTest {
 	@DynamicPropertySource
 	static void props(DynamicPropertyRegistry r) {
 		r.add("DATA_URL", () -> "http://127.0.0.1:" + data.getAddress().getPort());
+		r.add("EVALUATION_URL", () -> "http://127.0.0.1:" + data.getAddress().getPort());
 	}
 
 	@AfterAll
@@ -63,6 +64,26 @@ class RoutesTest {
 				.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path)).build(),
 						HttpResponse.BodyHandlers.discarding())
 				.statusCode();
+	}
+
+	int post(String path) throws Exception {
+		return HttpClient.newHttpClient()
+				.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+						.POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.discarding())
+				.statusCode();
+	}
+
+	@Test
+	void 리포트_조회는_평가_서비스로_넘긴다() throws Exception {
+		assertEquals(200, get("/api/evaluation/v1/reports/token-123"));
+		assertEquals("/v1/reports/token-123", hit.get());
+	}
+
+	@Test
+	void 평가_서비스의_다른_API는_밖에서_닿지_않는다() throws Exception {
+		assertEquals(404, post("/api/evaluation/v1/smoke/small/SN-fixture-005930"));
+		assertEquals(404, get("/api/evaluation/actuator/health"));
+		assertNull(hit.get());
 	}
 
 	@Test

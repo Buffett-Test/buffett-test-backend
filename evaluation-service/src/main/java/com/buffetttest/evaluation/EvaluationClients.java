@@ -51,7 +51,7 @@ class EvaluationClients {
 	}
 
 	/**
-	 * Batch screening metrics for the weekly cutoff. The data service moves a Thursday holiday to the
+	 * Batch screening metrics for the weekly cutoff. The data service moves a Friday holiday to the
 	 * previous trading day and answers 409 when the requested day is not published yet.
 	 */
 	Map<String, Object> screeningMetrics(WeeklyEvaluationWindow window) {

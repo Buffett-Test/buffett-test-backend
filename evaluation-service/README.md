@@ -30,13 +30,13 @@
 - 생산 코드: Backend `origin/main` 78375eb(PR #9 업종·유형, PR #10 거래량 0일 수)의 `ValuationController.screening`·`Industry`·`PriceHistory.zeroVolumeDays5`. 문서: architecture `main` bd2fe8c(결정 기록 §20–22, examples/README 1-2절). 이 작업 브랜치(기준 96b0d57)에는 아직 병합되지 않았다.
 - 기업마다 `industryCode`·`industryDivision`(앞 두 자리)·`companyType`(`GENERAL`·`CYCLICAL`·`BANK_INSURANCE`·`CAPITAL_MARKETS`·`HOLDING`, 결정 기록 §26). 옛 값 `FINANCIAL`은 계약 위반으로 거부한다. 기업개황에 업종코드가 없으면 세 값이 모두 `null`이다. 현재 구성종목 350곳의 업종코드 결측은 0곳이고(A 확인), `null`은 DART 조회 실패 때만 생긴다.
 - 지표 항목의 키는 `name`이다. 평가 서비스는 27개를 필수로 받고(순부채/EBITDA는 결정 기록 §27에서 제외, 있어도 읽지 않음), 결측은 `value: null` + `reason`. 기준일 시세가 없는 기업은 `companies`가 아니라 `failed`에 들어간다.
-- 요청 전체 실패는 `priceDate` 공개 전 409뿐이고 본문 `message`에 사유가 있다. 목요일 휴장이면 응답 `priceDate`가 직전 거래일이다.
+- 요청 전체 실패는 `priceDate` 공개 전 409뿐이고 본문 `message`에 사유가 있다. 금요일(결정 기록 36절, 이전에는 목요일) 휴장이면 응답 `priceDate`가 직전 거래일이다.
 - 결측 처리는 결정 기록 §21로 확정했다. 업종·유형 `null`은 저평가·수익성 관점에서만 제외하고, 공통 제외 판정값 `null`은 통과로 보지 않고 제외한다. 350곳의 자본총계 결측 비율은 첫 전체 수집 뒤 A가 알려 준다.
 - 표본 세 개(SK하이닉스·KB금융·HLB)를 `src/test/resources/screening/`에 복사해 계약 테스트에 쓴다. 공개 표본은 KRX 값(시총·PER·PBR·PER_NORMALIZED_5Y)이 가려져 있어 저평가 관점의 실제 순위는 확인하지 못했다.
 
 ## B02-02 사전 선별과 평가 대상 등록
 
-일요일 09:00 KST 스케줄이 그 주 계획이 없으면 `GET /v1/screening-metrics?priceDate=목요일&asOf=토요일 09:00`을 조회해 선별하고(`WeeklyScreeningPlanner`), 결과를 `stageWeeklyPlan`으로 등록한 뒤 B02-01의 점유·스냅샷·Small 접수로 넘어간다. 이미 등록된 계획은 다시 선별하지 않는다. 조회·계약 위반·적격 0개면 계획 없이 기록만 남기고 외부 호출을 더 하지 않는다. `batchId`는 평가 일요일의 ISO 주(예 `2026-W51`), `priceDate`는 응답의 실제 거래일이다. 배치 승인 조건(`conditions`)은 두지 않고 빈 목록으로 등록한다(2026-12-11 결정). 계약 v2상 필수조건 없음으로 처리되며, 조건을 도입하면 설정 파일에 고정해 다음 주 배치부터 적용한다. 등록한 배치의 조건은 복구·재선정에서도 바꾸지 않는다. 선별 결과(선정·관점별 순위·표시, 공통 제외, 관점 제외 사유, 지난주 후보 제외 사유, 부족 수)는 `evaluation_weekly_plan.screening`(V3)에 함께 저장한다.
+일요일 09:00 KST 스케줄이 그 주 계획이 없으면 `GET /v1/screening-metrics?priceDate=금요일&asOf=토요일 09:00`을 조회해 선별하고(`WeeklyScreeningPlanner`), 결과를 `stageWeeklyPlan`으로 등록한 뒤 B02-01의 점유·스냅샷·Small 접수로 넘어간다. 이미 등록된 계획은 다시 선별하지 않는다. 조회·계약 위반·적격 0개면 계획 없이 기록만 남기고 외부 호출을 더 하지 않는다. `batchId`는 평가 일요일의 ISO 주(예 `2026-W51`), `priceDate`는 응답의 실제 거래일이다. 배치 승인 조건(`conditions`)은 두지 않고 빈 목록으로 등록한다(2026-12-11 결정). 계약 v2상 필수조건 없음으로 처리되며, 조건을 도입하면 설정 파일에 고정해 다음 주 배치부터 적용한다. 등록한 배치의 조건은 복구·재선정에서도 바꾸지 않는다. 선별 결과(선정·관점별 순위·표시, 공통 제외, 관점 제외 사유, 지난주 후보 제외 사유, 부족 수)는 `evaluation_weekly_plan.screening`(V3)에 함께 저장한다.
 
 | 단계 | 규칙 (`WeeklyScreening`) |
 | --- | --- |

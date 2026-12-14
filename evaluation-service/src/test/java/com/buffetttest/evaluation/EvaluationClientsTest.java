@@ -54,7 +54,7 @@ class EvaluationClientsTest {
 
 	@Test
 	void usesKstCollectionEvaluationAndPublicationTimes() {
-		assertEquals(LocalDate.parse("2026-12-17"), WINDOW.requestedPriceDate());
+		assertEquals(LocalDate.parse("2026-12-18"), WINDOW.requestedPriceDate());
 		assertEquals(OffsetDateTime.parse(AS_OF), WINDOW.asOf());
 		assertEquals(OffsetDateTime.parse("2026-12-20T09:00:00+09:00"), WINDOW.evaluationAt());
 		assertEquals(OffsetDateTime.parse("2026-12-21T09:00:00+09:00"), WINDOW.publicationCutoff());
@@ -71,7 +71,7 @@ class EvaluationClientsTest {
 		Map<String, Object> result = clients.prepareSnapshots(WINDOW, WINDOW.requestedPriceDate().minusDays(1), List.of("A", "B"));
 
 		assertEquals(AS_OF, request.get().path("asOf").asString());
-		assertEquals("2026-12-16", request.get().path("priceDate").asString());
+		assertEquals("2026-12-17", request.get().path("priceDate").asString());
 		assertEquals(JSON.readTree("[\"A\",\"B\"]"), request.get().path("companyIds"));
 		assertEquals(List.of(Map.of("companyId", "B", "reason", "missing fixture")), result.get("failed"));
 	}
@@ -171,7 +171,7 @@ class EvaluationClientsTest {
 	}
 
 	@Test
-	void requestsScreeningMetricsForTheThursdayAndCutoffAndReadsTheHolidaySample() throws IOException {
+	void requestsScreeningMetricsForTheFridayAndCutoffAndReadsTheHolidaySample() throws IOException {
 		AtomicReference<String> query = new AtomicReference<>();
 		String holiday = fixture("screening-metrics-holiday.json");
 		server.createContext("/v1/screening-metrics", exchange -> {
@@ -184,20 +184,20 @@ class EvaluationClientsTest {
 
 		// '+' in the offset must be percent-encoded or the server reads it as a space.
 		assertTrue(query.get().endsWith("%2B09%3A00"), query.get());
-		assertEquals("priceDate=20260924&asOf=2026-09-26T09:00:00+09:00", URI.create("?" + query.get()).getQuery());
+		assertEquals("priceDate=20260925&asOf=2026-09-26T09:00:00+09:00", URI.create("?" + query.get()).getQuery());
 		ScreeningInput input = ScreeningInput.from(body, window);
 		assertEquals(LocalDate.parse("2026-09-23"), input.priceDate());
 	}
 
 	@Test
-	void reportsTheDataServiceReasonWhenTheThursdayCloseIsNotPublished() throws IOException {
+	void reportsTheDataServiceReasonWhenTheFridayCloseIsNotPublished() throws IOException {
 		String notPublished = fixture("screening-metrics-not-published.json");
 		server.createContext("/v1/screening-metrics", exchange -> respond(exchange, 409, notPublished));
 
 		var ex = assertThrows(IllegalStateException.class, () -> clients.screeningMetrics(WINDOW));
 
 		assertTrue(ex.getMessage().contains("HTTP 409"), ex.getMessage());
-		assertTrue(ex.getMessage().contains("20261217"), ex.getMessage());
+		assertTrue(ex.getMessage().contains("20261218"), ex.getMessage());
 	}
 
 	static String fixture(String name) throws IOException {

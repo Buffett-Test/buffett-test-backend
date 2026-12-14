@@ -390,7 +390,7 @@ class WeeklyScreeningTest {
 		body.put("asOf", "2026-12-12T09:00:00+09:00");
 		assertThrows(IllegalStateException.class, () -> ScreeningInput.from(body, WINDOW));
 		body.put("asOf", "2026-12-19T00:00:00Z");
-		body.put("priceDate", "2026-12-18");
+		body.put("priceDate", "2026-12-19");
 		assertThrows(IllegalStateException.class, () -> ScreeningInput.from(body, WINDOW));
 	}
 

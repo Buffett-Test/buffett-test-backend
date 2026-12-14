@@ -61,7 +61,7 @@ record ScreeningInput(LocalDate priceDate, OffsetDateTime asOf, List<Company> co
 			throw violation("priceDate is not an ISO date");
 		}
 		if (priceDate.isAfter(window.requestedPriceDate())) {
-			throw violation("priceDate is after the requested Thursday");
+			throw violation("priceDate is after the requested Friday");
 		}
 		if (!EvaluationBatch.sameInstant(body.get("asOf"), window.asOf())) {
 			throw violation("asOf does not match the weekly cutoff");

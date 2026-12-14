@@ -15,8 +15,9 @@ record WeeklyEvaluationWindow(LocalDate evaluationSunday) {
 		}
 	}
 
+	/** The Friday close of the week (decision record §36); the data service moves a holiday to the previous trading day. */
 	LocalDate requestedPriceDate() {
-		return evaluationSunday.minusDays(3);
+		return evaluationSunday.minusDays(2);
 	}
 
 	OffsetDateTime asOf() {

@@ -34,7 +34,7 @@ class WeeklyScreeningPlannerTest {
 		var companies = WeeklyScreeningTest.randomUniverse(60, 5);
 		companies.add(WeeklyScreeningTest.company("PREV", "21", "GENERAL", Map.of()));
 		Map<String, Object> body = WeeklyScreeningTest.body(companies, List.of());
-		body.put("priceDate", "2026-12-16"); // Thursday holiday moved to Wednesday by the data service
+		body.put("priceDate", "2026-12-16"); // Friday holiday moved back to the last trading day by the data service
 		when(clients.screeningMetrics(WINDOW)).thenReturn(body);
 		when(previous.before(WINDOW)).thenReturn(List.of("PREV"));
 
