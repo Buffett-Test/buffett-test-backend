@@ -68,7 +68,8 @@ class ReportService {
 		Map<String, Map<String, Object>> snapshots = new HashMap<>();
 		Map<String, Object> body = ReportBody.build(batchId, selection.result(),
 				store.selectionRequest(selection.selectionId()),
-				id -> snapshots.computeIfAbsent(id, clients::getSnapshot), reports.companyNames(batchId));
+				id -> snapshots.computeIfAbsent(id, clients::getSnapshot), reports.companyNames(batchId),
+				(companyId, priceDate) -> clients.relativeChart(companyId, priceDate).orElse(null));
 		String reportId = "RPT-" + UUID.randomUUID();
 		OffsetDateTime now = OffsetDateTime.now(clock).withOffsetSameInstant(ZoneOffset.UTC);
 		reports.insert(reportId, batchId, selection.selectionId(), ReportTokens.hash(tokens.token(reportId)), body, now);

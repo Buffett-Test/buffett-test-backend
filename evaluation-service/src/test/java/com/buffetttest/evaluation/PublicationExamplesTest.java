@@ -40,7 +40,7 @@ class PublicationExamplesTest {
 
 		Map<String, Object> issued = read("report-issued.json");
 		Map<String, Object> report = new LinkedHashMap<>(ReportBody.build((String) issued.get("batchId"), result, request,
-				id -> snapshot(id, snapshot), NAMES));
+				id -> snapshot(id, snapshot), NAMES, ReportTest.NO_CHART));
 		report.put("issuedAt", issued.get("issuedAt"));
 		Map<String, Object> publication = PublicationRequest.candidates((String) issued.get("selectionId"),
 				(String) issued.get("reportUrl"), report);

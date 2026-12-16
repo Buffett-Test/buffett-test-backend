@@ -6,7 +6,10 @@ import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.HttpStatus;
@@ -14,11 +17,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 @Component
 class EvaluationClients {
 
+	private static final Logger log = LoggerFactory.getLogger(EvaluationClients.class);
 	private static final ParameterizedTypeReference<Map<String, Object>> JSON_OBJECT = new ParameterizedTypeReference<>() {};
 
 	private final RestClient data;
@@ -74,6 +79,21 @@ class EvaluationClients {
 			throw new IllegalStateException("Data service did not return the requested snapshot");
 		}
 		return snapshot;
+	}
+
+	/**
+	 * The market-relative chart of one company at the snapshot price date (YYYYMMDD), from the data service's internal
+	 * API (A05 §4-1, decision record §32). The chart only adds to a report, so a company without one (404 not a current
+	 * constituent, 422 no price that day) or a data service that fails gives nothing instead of stopping the report.
+	 */
+	Optional<Map<String, Object>> relativeChart(String stockCode, String priceDate) {
+		try {
+			return Optional.ofNullable(data.get().uri("/v1/relative-chart?stockCode={stockCode}&priceDate={priceDate}",
+					stockCode, priceDate).retrieve().body(JSON_OBJECT));
+		} catch (RestClientException ex) {
+			log.warn("No relative chart for {} at {}: {}", stockCode, priceDate, ex.getMessage());
+			return Optional.empty();
+		}
 	}
 
 	String submitSmall(EvaluationBatch batch, String companyId, String evaluationId, String snapshotId,
