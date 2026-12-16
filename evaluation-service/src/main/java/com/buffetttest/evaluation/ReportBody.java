@@ -6,6 +6,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 /**
@@ -13,7 +14,8 @@ import java.util.function.Function;
  * (decision record §27 "비공개 리포트", system structure §4-4, EvaluationEngine API §3).
  * <p>Fields are copied by name; anything not listed here never reaches a reader. Per candidate: the Large
  * explanation, the verified Small reasoning it rests on, the four common metrics, the evidence excerpts and the
- * snapshot sources behind them. Left out: the internal value range and conditional outlook (expected returns), the
+ * snapshot sources behind them, and the market-relative chart at the snapshot price date (A05 §4-1) when the data
+ * service has one. Left out: the internal value range and conditional outlook (expected returns), the
  * price grade, comparability and time status, condition checks, counts and verdicts of other companies, run and
  * model data, and snapshot paths. Companies that were not selected do not appear.
  */
@@ -29,6 +31,9 @@ final class ReportBody {
 	private static final List<String> EVIDENCE_TEXT = List.of("id", "source", "availability", "periodUnit", "excerpt");
 	private static final List<String> SOURCE_FIELDS = List.of("sourceId", "kind", "url", "reportType", "periodEnd",
 			"publishedAt", "observationDate");
+	private static final List<String> CHART_FIELDS = List.of("baseline", "market", "sector", "from", "to");
+	private static final List<String> CHART_POINT_FIELDS = List.of("date", "stock", "sector");
+	private static final String CHART_BASELINE = "시장 평균";
 
 	private ReportBody() {}
 
@@ -37,9 +42,11 @@ final class ReportBody {
 	 * @param request the selection request it answered, holding the verified Small documents
 	 * @param snapshots the pinned snapshot by ID
 	 * @param names company names by ID; a missing name is left out
+	 * @param charts the relative chart by company ID and snapshot price date (YYYYMMDD); null when there is none
 	 */
 	static Map<String, Object> build(String batchId, Map<?, ?> result, Map<?, ?> request,
-			Function<String, Map<String, Object>> snapshots, Map<String, String> names) {
+			Function<String, Map<String, Object>> snapshots, Map<String, String> names,
+			BiFunction<String, String, Map<String, Object>> charts) {
 		Map<String, Map<?, ?>> entries = new LinkedHashMap<>();
 		if (request.get("entries") instanceof List<?> list) {
 			for (Object item : list) {
@@ -88,7 +95,13 @@ final class ReportBody {
 				evidence.add(copied);
 			}
 			candidate.put("evidence", evidence);
-			candidate.put("sources", sources(snapshots.apply((String) entry.get("expectedSnapshotId")), cited));
+			Map<String, Object> snapshot = snapshots.apply((String) entry.get("expectedSnapshotId"));
+			candidate.put("sources", sources(snapshot, cited));
+			Map<String, Object> chart = snapshot.get("priceDate") instanceof String priceDate
+					? chart(charts.apply(companyId, priceDate.replace("-", ""))) : null;
+			if (chart != null) {
+				candidate.put("relativeChart", chart);
+			}
 			candidates.add(candidate);
 		}
 		body.put("candidates", candidates);
@@ -119,6 +132,23 @@ final class ReportBody {
 			}
 		});
 		return out;
+	}
+
+	/**
+	 * The chart's named fields and, per point, only the relative values; null for a chart that is missing or not
+	 * measured against the market average.
+	 */
+	private static Map<String, Object> chart(Map<String, Object> chart) {
+		if (chart == null || !CHART_BASELINE.equals(chart.get("baseline")) || !(chart.get("points") instanceof List<?>)) {
+			return null;
+		}
+		Map<String, Object> copied = copy(chart, CHART_FIELDS);
+		copied.put("points", list(chart.get("points")).stream().map(point -> copy(point, CHART_POINT_FIELDS)
+				.entrySet().stream().filter(field -> field.getValue() != null)
+				.collect(LinkedHashMap<String, Object>::new, (map, field) -> map.put(field.getKey(), field.getValue()),
+						Map::putAll))
+				.toList());
+		return copied;
 	}
 
 	/** Scalar fields only, so no nested internal structure is carried along. */

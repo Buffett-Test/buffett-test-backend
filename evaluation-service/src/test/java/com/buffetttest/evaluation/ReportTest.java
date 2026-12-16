@@ -10,8 +10,11 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -22,11 +25,13 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import tools.jackson.databind.json.JsonMapper;
 
 import com.buffetttest.evaluation.EvaluationBatch.RunStatus;
@@ -76,7 +81,7 @@ class ReportTest {
 	@Test
 	void theBodyCarriesTheCandidateExplanationEvidenceMetricsAndSourcesOnly() {
 		Map<String, Object> body = ReportBody.build("2026-W49", largeResult(), request(),
-				id -> SmallResultCheckTest.snapshot(SAMSUNG), Map.of(SAMSUNG, "삼성전자"));
+				id -> SmallResultCheckTest.snapshot(SAMSUNG), Map.of(SAMSUNG, "삼성전자"), NO_CHART);
 
 		assertEquals(List.of("batchId", "selectionId", "asOf", "summary", "candidates"), List.copyOf(body.keySet()));
 		assertEquals("2026-12-05T09:00:00+09:00", body.get("asOf"));
@@ -111,8 +116,51 @@ class ReportTest {
 		var request = BATCH.selectionRequest("SEL-1", List.of(
 				new SelectionEntry(SAMSUNG, "EV-1", SNAPSHOT_ID, RunStatus.COMPLETED, null, "근거 불일치")));
 		assertThrows(IllegalArgumentException.class, () -> ReportBody.build("2026-W49", largeResult(), request,
-				id -> SmallResultCheckTest.snapshot(SAMSUNG), Map.of()));
+				id -> SmallResultCheckTest.snapshot(SAMSUNG), Map.of(), NO_CHART));
 	}
+
+	@Test
+	void eachCandidateCarriesItsRelativeChartAtTheSnapshotPriceDateWithNamedFieldsOnly() {
+		List<String> asked = new ArrayList<>();
+		Map<String, Object> chart = new LinkedHashMap<>();
+		chart.put("baseline", "시장 평균");
+		chart.put("market", "KOSPI");
+		chart.put("sector", "반도체");
+		chart.put("from", "2025-12-05");
+		chart.put("to", "2026-12-03");
+		chart.put("points", List.of(Map.of("date", "2025-12-05", "stock", 1, "sector", 1, "close", 53000),
+				Map.of("date", "2026-12-03", "stock", 1.042, "sector", 0.987, "close", 71000)));
+		chart.put("members", List.of("000660"));
+
+		Map<String, Object> body = ReportBody.build("2026-W49", largeResult(), request(),
+				id -> SmallResultCheckTest.snapshot(SAMSUNG), Map.of(), (companyId, priceDate) -> {
+					asked.add(companyId + "@" + priceDate);
+					return chart;
+				});
+
+		assertEquals(List.of("005930@20261203"), asked, "the price date of the pinned snapshot");
+		Map<?, ?> relative = (Map<?, ?>) ((Map<?, ?>) ((List<?>) body.get("candidates")).getFirst()).get("relativeChart");
+		assertEquals(List.of("baseline", "market", "sector", "from", "to", "points"), List.copyOf(relative.keySet()));
+		assertEquals(List.of(Map.of("date", "2025-12-05", "stock", 1, "sector", 1),
+				Map.of("date", "2026-12-03", "stock", 1.042, "sector", 0.987)), relative.get("points"));
+		String text = JsonMapper.builder().build().writeValueAsString(body);
+		assertFalse(text.contains("close") || text.contains("members"), text);
+	}
+
+	@Test
+	void aCandidateWithoutAUsableChartIsReportedWithoutOne() {
+		Map<String, Object> wrongBaseline = Map.of("baseline", "코스피", "points", List.of());
+		Map<String, Object> noPoints = Map.of("baseline", "시장 평균", "points", "none");
+		for (Map<String, Object> chart : java.util.Arrays.asList(null, wrongBaseline, noPoints)) {
+			Map<String, Object> body = ReportBody.build("2026-W49", largeResult(), request(),
+					id -> SmallResultCheckTest.snapshot(SAMSUNG), Map.of(), (companyId, priceDate) -> chart);
+			Map<?, ?> candidate = (Map<?, ?>) ((List<?>) body.get("candidates")).getFirst();
+			assertFalse(candidate.containsKey("relativeChart"), String.valueOf(chart));
+		}
+	}
+
+	/** No chart, as for a report issued before charts or when the data service has none. */
+	static final java.util.function.BiFunction<String, String, Map<String, Object>> NO_CHART = (companyId, priceDate) -> null;
 
 	// --- service rules that do not need the database ---
 
@@ -137,6 +185,38 @@ class ReportTest {
 		assertThrows(IllegalArgumentException.class, () -> service.revoke("RPT-1", " "));
 		assertTrue(service.lookup("bad token").isEmpty());
 		verify(reports, never()).liveBody(any());
+	}
+
+	@Test
+	void issuingFreezesTheRelativeChartTheDataServiceGivesAndIssuesWithoutOneWhenItHasNone() {
+		// As the data service sends it: a company with too few sector peers has "sector": null and no point sector.
+		Map<String, Object> chart = new LinkedHashMap<>(Map.of("baseline", "시장 평균", "market", "KOSPI",
+				"from", "2025-12-05", "to", "2026-12-03", "points", List.of(Map.of("date", "2025-12-05", "stock", 1),
+						Map.of("date", "2026-12-03", "stock", 1.042))));
+		chart.put("sector", null);
+		for (Optional<Map<String, Object>> answer : List.of(Optional.of(chart), Optional.<Map<String, Object>>empty())) {
+			var store = mock(EvaluationBatchStore.class);
+			var reports = mock(ReportStore.class);
+			var clients = mock(EvaluationClients.class);
+			var service = new ReportService(store, reports, clients, new ReportTokens(KEY), "https://buffett.example",
+					Clock.fixed(Instant.parse("2026-12-07T00:00:00Z"), ZoneOffset.UTC));
+			when(store.currentSelectionRecordedBy("2026-W49", CUTOFF)).thenReturn(Optional.of(
+					new EvaluationBatchStore.RecordedSelection("SEL-1", largeResult(), CUTOFF, true, false)));
+			when(store.selectionRequest("SEL-1")).thenReturn(request());
+			when(clients.getSnapshot(anyString())).thenReturn(SmallResultCheckTest.snapshot(SAMSUNG));
+			when(clients.relativeChart(SAMSUNG, "20261203")).thenReturn(answer);
+			when(reports.companyNames("2026-W49")).thenReturn(Map.of(SAMSUNG, "삼성전자"));
+			when(reports.liveReport("SEL-1")).thenReturn(Optional.empty(), Optional.of(new ReportStore.ReportRecord(
+					"RPT-1", "2026-W49", "SEL-1", OffsetDateTime.parse("2026-12-07T00:00:00Z"), null, null)));
+
+			service.issue("2026-W49", CUTOFF);
+
+			@SuppressWarnings("unchecked")
+			ArgumentCaptor<Map<String, Object>> body = ArgumentCaptor.forClass(Map.class);
+			verify(reports, times(1)).insert(any(), eq("2026-W49"), eq("SEL-1"), any(), body.capture(), any());
+			Map<?, ?> candidate = (Map<?, ?>) ((List<?>) body.getValue().get("candidates")).getFirst();
+			assertEquals(answer.orElse(null), candidate.get("relativeChart"));
+		}
 	}
 
 	@Test

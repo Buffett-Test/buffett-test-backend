@@ -200,6 +200,38 @@ class EvaluationClientsTest {
 		assertTrue(ex.getMessage().contains("20261218"), ex.getMessage());
 	}
 
+	@Test
+	void fetchesTheRelativeChartForTheSnapshotPriceDate() {
+		AtomicReference<String> query = new AtomicReference<>();
+		server.createContext("/v1/relative-chart", exchange -> {
+			query.set(exchange.getRequestURI().getRawQuery());
+			respond(exchange, 200, """
+					{"baseline":"시장 평균","market":"KOSPI","sector":null,"from":"2025-12-05","to":"2026-12-03",
+					 "points":[{"date":"2025-12-05","stock":1},{"date":"2026-12-03","stock":1.042}]}
+					""");
+		});
+
+		Map<String, Object> chart = clients.relativeChart("0009K0", "20261203").orElseThrow();
+
+		assertEquals("stockCode=0009K0&priceDate=20261203", query.get());
+		assertEquals("시장 평균", chart.get("baseline"));
+		assertEquals(2, ((List<?>) chart.get("points")).size());
+	}
+
+	@Test
+	void aMissingRelativeChartIsLeftOutInsteadOfFailingTheReport() {
+		// 404: not a current constituent, 422: no price on that day, 500: anything else on the data service.
+		java.util.concurrent.atomic.AtomicInteger status = new java.util.concurrent.atomic.AtomicInteger();
+		server.createContext("/v1/relative-chart", exchange -> respond(exchange, status.get(), "{\"message\":\"x\"}"));
+		for (int code : new int[] {404, 422, 500}) {
+			status.set(code);
+			assertTrue(clients.relativeChart("005930", "20261203").isEmpty(), "HTTP " + code);
+		}
+		server.stop(0);
+		server = null;
+		assertTrue(clients.relativeChart("005930", "20261203").isEmpty(), "unreachable data service");
+	}
+
 	static String fixture(String name) throws IOException {
 		try (var in = EvaluationClientsTest.class.getResourceAsStream("/screening/" + name)) {
 			return new String(in.readAllBytes(), StandardCharsets.UTF_8);
