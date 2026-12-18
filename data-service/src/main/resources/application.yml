@@ -27,5 +27,13 @@ ecos:
   url: ${ECOS_URL:https://ecos.bok.or.kr/api}
   key: ${ECOS_API_KEY:}
 
+# 업종 동향(E19, 결정 기록 38절). 비어 있으면 그 출처를 건너뛴다
+sec:
+  user-agent: ${SEC_USER_AGENT:} # SEC 요구: 연락처를 담은 User-Agent
+eia:
+  key: ${EIA_API_KEY:}
+data-go-kr:
+  key: ${DATA_GO_KR_KEY:} # 공공데이터포털 정책뉴스·관세청 수출
+
 processor:
   url: ${PROCESSOR_URL:http://localhost:8000}

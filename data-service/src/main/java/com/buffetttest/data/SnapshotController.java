@@ -8,6 +8,8 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +26,8 @@ import org.springframework.web.server.ResponseStatusException;
 import com.buffetttest.data.dart.ElementsController;
 import com.buffetttest.data.dart.ValuationController;
 import com.buffetttest.data.ecos.MacroController;
+import com.buffetttest.data.krx.RelativeChartController;
+import com.buffetttest.data.outlook.SectorOutlookController;
 
 import tools.jackson.databind.json.JsonMapper;
 
@@ -38,13 +42,18 @@ class SnapshotController {
 	private final ElementsController elements;
 	private final ValuationController valuation;
 	private final MacroController macro;
+	private final SectorOutlookController outlook;
+	private final RelativeChartController sectors;
 
-	SnapshotController(JdbcClient jdbc, JsonMapper json, ElementsController elements, ValuationController valuation, MacroController macro) {
+	SnapshotController(JdbcClient jdbc, JsonMapper json, ElementsController elements, ValuationController valuation, MacroController macro,
+			SectorOutlookController outlook, RelativeChartController sectors) {
 		this.jdbc = jdbc;
 		this.json = json;
 		this.elements = elements;
 		this.valuation = valuation;
 		this.macro = macro;
+		this.outlook = outlook;
+		this.sectors = sectors;
 	}
 
 	record Create(List<String> companyIds, OffsetDateTime asOf, LocalDate priceDate) {}
@@ -64,6 +73,7 @@ class SnapshotController {
 		// 공시는 접수일 다음 날 00:00에 가용했다고 보므로 마감 전날까지 접수된 보고서 (/v1/valuation과 같은 기준)
 		String baseDate = asOf.toLocalDate().minusDays(1).format(DateTimeFormatter.BASIC_ISO_DATE);
 		Map<String, Object> macroPart = null;
+		Map<String, Map<String, Object>> outlookBySector = new HashMap<>();
 		List<Map<String, Object>> snapshots = new ArrayList<>(), failed = new ArrayList<>();
 		for (String company : req.companyIds()) {
 			String existing = find(company, asOf);
@@ -77,7 +87,10 @@ class SnapshotController {
 				if (macroPart == null) {
 					macroPart = macroOrNull(asOf);
 				}
-				Map<String, Object> body = Snapshots.assemble(e, v, macroPart, ReportSummarizer.EXCERPTS, OffsetDateTime.now(KST).format(SECONDS));
+				String sector = sectors.sectorOf(company);
+				Map<String, Object> outlookPart = outlookBySector.computeIfAbsent(String.valueOf(sector), k -> outlookOrNull(sector, asOf));
+				Map<String, Object> body = Snapshots.assemble(e, v, Arrays.asList(macroPart, outlookPart), ReportSummarizer.EXCERPTS,
+						OffsetDateTime.now(KST).format(SECONDS));
 				int inserted = jdbc.sql("""
 						INSERT INTO snapshot (snapshot_id, company_id, as_of, price_date, schema_version, body)
 						VALUES (?, ?, ?, ?, ?, ?::jsonb) ON CONFLICT (company_id, as_of) DO NOTHING""")
@@ -114,6 +127,15 @@ class SnapshotController {
 			return macro.macro(asOf);
 		} catch (ResponseStatusException ex) {
 			return Map.of("sections", Map.of("macroIndicators", Map.of("presence", "NOT_FOUND")));
+		}
+	}
+
+	/** 업종 동향도 선택 절이라 실패해도 스냅샷은 만든다 */
+	private Map<String, Object> outlookOrNull(String sector, OffsetDateTime asOf) {
+		try {
+			return outlook.outlook(sector, asOf);
+		} catch (RuntimeException ex) {
+			return null;
 		}
 	}
 
