@@ -40,6 +40,7 @@ final class Labels {
 		Map<String, Map<String, Object>> byLabel = new LinkedHashMap<>();
 		Set<String> units = new java.util.HashSet<>();
 		List<Map<String, Object>> evidenceOut = new ArrayList<>();
+		boolean partial = false;
 		for (Map<String, Object> s : segments) {
 			String label = (String) s.get("label"), name = (String) s.get("segmentName");
 			var e = new LinkedHashMap<>(s);
@@ -53,6 +54,10 @@ final class Labels {
 			if (revenue == null && s.get("revenue") != null) {
 				issues.add("매출 인용을 원문에서 확인하지 못함: " + name);
 			}
+			// 확인 못 한 부문이 하나라도 있으면(음수 조정 행 제외) 일부 부문만으로 비중이 부풀므로 비중을 내지 않는다
+			if (revenue == null && !isAdjustment((String) s.get("revenue"))) {
+				partial = true;
+			}
 			var l = byLabel.computeIfAbsent(label, k -> new LinkedHashMap<>(Map.of("label", k, "segments", new ArrayList<String>())));
 			@SuppressWarnings("unchecked")
 			List<String> names = (List<String>) l.get("segments");
@@ -65,8 +70,8 @@ final class Labels {
 		}
 		BigDecimal total = byLabel.values().stream().map(l -> (BigDecimal) l.get("revenue")).filter(Objects::nonNull)
 				.reduce(BigDecimal.ZERO, BigDecimal::add);
-		// ponytail: 비중 분모는 확인된 부문 매출의 합(연결 조정 무시). 전체 매출 대비가 필요하면 요소 ①의 매출로 바꾼다
-		boolean shares = units.size() == 1 && total.signum() > 0;
+		// ponytail: 비중 분모는 부문 매출의 합(연결 조정 무시). 전체 매출 대비가 필요하면 요소 ①의 매출로 바꾼다
+		boolean shares = !partial && units.size() == 1 && total.signum() > 0;
 		List<Map<String, Object>> labels = new ArrayList<>();
 		for (var l : byLabel.values()) {
 			BigDecimal r = (BigDecimal) l.remove("revenue");
@@ -89,8 +94,12 @@ final class Labels {
 			return null;
 		}
 		String digits = revenue.replaceAll("[^0-9.]", "");
-		boolean negative = revenue.strip().matches("^[△\\-(].*");
-		return digits.isEmpty() ? null : negative ? new BigDecimal(digits).negate() : new BigDecimal(digits);
+		return digits.isEmpty() ? null : isAdjustment(revenue) ? new BigDecimal(digits).negate() : new BigDecimal(digits);
+	}
+
+	/** 음수(△·-·괄호) 매출은 내부거래 제거 같은 조정 행 */
+	private static boolean isAdjustment(String revenue) {
+		return revenue != null && revenue.strip().matches("^[△\\-(].*");
 	}
 
 	private static String squash(String s) {
