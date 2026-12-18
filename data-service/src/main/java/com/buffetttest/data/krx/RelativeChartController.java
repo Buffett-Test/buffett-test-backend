@@ -25,7 +25,7 @@ import com.buffetttest.data.krx.PriceHistory.Day;
 
 /** 내부 전용(Gateway 미노출). 평가 서비스가 리포트를 발급할 때 후보마다 불러 본문 relativeChart로 넣는다(결정 기록 32절) */
 @RestController
-class RelativeChartController {
+public class RelativeChartController {
 
 	private final JdbcClient jdbc;
 	private final Map<String, String> sectorOf;
@@ -36,6 +36,11 @@ class RelativeChartController {
 			this.sectorOf = in.lines().filter(l -> !l.startsWith("#") && !l.isBlank()).map(l -> l.split(",", 2))
 					.collect(Collectors.toMap(p -> p[0], p -> p[1]));
 		}
+	}
+
+	/** 32절 섹터(비중 1위 라벨). 대응표에 없으면 null. 스냅샷의 업종 동향(E19)도 이 섹터로 고른다 */
+	public String sectorOf(String stockCode) {
+		return sectorOf.get(stockCode);
 	}
 
 	/** priceDate는 YYYYMMDD(평가 입력 스냅샷의 시세 기준일) */

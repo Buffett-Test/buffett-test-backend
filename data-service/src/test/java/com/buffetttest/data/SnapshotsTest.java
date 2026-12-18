@@ -69,8 +69,16 @@ class SnapshotsTest {
 				"sections", obj("macroIndicators", obj("evidenceId", "E18", "sourceIds", List.of("S1"), "presence", presence, "items", List.of())));
 	}
 
+	static Map<String, Object> outlook(String presence) {
+		return obj("asOf", "2026-12-19T09:00:00+09:00",
+				"sources", List.of(obj("sourceId", "S1", "kind", "US_FEDERAL_REGISTER", "versionId", "us_federal_register-abc")),
+				"fieldSources", obj("/sections/sectorOutlook/items/0", List.of("S1")),
+				"sections", obj("sectorOutlook", obj("evidenceId", "E19", "sourceIds", List.of("S1"), "presence", presence, "sector", "반도체",
+						"items", List.of(obj("kind", "US_FEDERAL_REGISTER", "title", "t", "publishedAt", "2026-12-15", "url", "u")))));
+	}
+
 	static Map<String, Object> assemble(Map<String, Object> macro) {
-		return Snapshots.assemble(elements(), valuation(), macro, ReportSummarizer.EXCERPTS, "2026-12-19T09:05:12+09:00");
+		return Snapshots.assemble(elements(), valuation(), List.of(macro), ReportSummarizer.EXCERPTS, "2026-12-19T09:05:12+09:00");
 	}
 
 	@SuppressWarnings("unchecked")
@@ -95,6 +103,19 @@ class SnapshotsTest {
 		assertEquals(List.of("S4"), at(s, "sections", "macroIndicators", "sourceIds"));
 		assertEquals(List.of("S4"), at(s, "fieldSources", "/sections/macroIndicators/items/0"));
 		assertEquals(List.of("S2"), at(s, "fieldSources", "/sections/audit"));
+	}
+
+	@Test
+	void 업종_동향은_있을_때만_넣고_출처_번호를_이어_매긴다() {
+		Map<String, Object> s = Snapshots.assemble(elements(), valuation(), List.of(macro("PRESENT"), outlook("PRESENT")),
+				ReportSummarizer.EXCERPTS, "2026-12-19T09:05:12+09:00");
+		assertEquals(List.of("S5"), at(s, "sections", "sectorOutlook", "sourceIds"));
+		assertEquals(List.of("S5"), at(s, "fieldSources", "/sections/sectorOutlook/items/0"));
+		assertEquals("반도체", at(s, "sections", "sectorOutlook", "sector"));
+		Map<String, Object> none = Snapshots.assemble(elements(), valuation(), List.of(macro("PRESENT"), outlook("NOT_FOUND")),
+				ReportSummarizer.EXCERPTS, "2026-12-19T09:05:12+09:00");
+		assertFalse(((Map<?, ?>) none.get("sections")).containsKey("sectorOutlook"));
+		assertEquals(4, ((List<?>) none.get("sources")).size());
 	}
 
 	@Test
@@ -130,7 +151,7 @@ class SnapshotsTest {
 		assertEquals(1, ((List<?>) s.get("issues")).size());
 		// 생성 시각이 달라도 같은 ID
 		assertEquals(s.get("snapshotId"),
-				Snapshots.assemble(elements(), valuation(), macro("PRESENT"), ReportSummarizer.EXCERPTS, "2026-12-19T09:30:00+09:00").get("snapshotId"));
+				Snapshots.assemble(elements(), valuation(), List.of(macro("PRESENT")), ReportSummarizer.EXCERPTS, "2026-12-19T09:30:00+09:00").get("snapshotId"));
 	}
 
 	@Test
@@ -146,7 +167,7 @@ class SnapshotsTest {
 	void 입력_맵을_바꾸지_않는다() {
 		Map<String, Object> e = elements();
 		String before = SnapshotId.canonical(new ArrayList<>(List.of(e)));
-		Snapshots.assemble(e, valuation(), macro("PRESENT"), ReportSummarizer.EXCERPTS, "2026-12-19T09:05:12+09:00");
+		Snapshots.assemble(e, valuation(), List.of(macro("PRESENT")), ReportSummarizer.EXCERPTS, "2026-12-19T09:05:12+09:00");
 		assertEquals(before, SnapshotId.canonical(new ArrayList<>(List.of(e))));
 	}
 }

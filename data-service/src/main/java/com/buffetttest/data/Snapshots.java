@@ -7,7 +7,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
-// 스냅샷 스키마 1~3절: /v1/elements·/v1/valuation·/v1/macro 응답을 스냅샷 본문 하나로 합친다.
+// 스냅샷 스키마 1~3절: /v1/elements·/v1/valuation과 선택 절(/v1/macro·/v1/sector-outlook) 응답을 스냅샷 본문 하나로 합친다.
 // 세 응답은 각자 S1부터 번호를 매기므로 versionId로 같은 출처를 합치고 번호를 다시 매긴다.
 final class Snapshots {
 
@@ -19,13 +19,16 @@ final class Snapshots {
 
 	private Snapshots() {}
 
-	/** macro는 선택 절: presence가 PRESENT일 때만 넣는다 (스키마 3절) */
+	/** optional은 선택 절 응답(절 하나씩): presence가 PRESENT일 때만 넣는다 (스키마 3절) */
 	@SuppressWarnings("unchecked")
-	static Map<String, Object> assemble(Map<String, Object> elements, Map<String, Object> valuation, Map<String, Object> macro,
+	static Map<String, Object> assemble(Map<String, Object> elements, Map<String, Object> valuation, List<Map<String, Object>> optional,
 			ReportSummarizer summarizer, String createdAt) {
 		List<Map<String, Object>> parts = new ArrayList<>(List.of(elements, valuation));
-		if (macro != null && "PRESENT".equals(((Map<String, Object>) ((Map<String, Object>) macro.get("sections")).get("macroIndicators")).get("presence"))) {
-			parts.add(macro);
+		for (Map<String, Object> part : optional) {
+			if (part != null && ((Map<String, Object>) part.get("sections")).values().stream()
+					.allMatch(s -> "PRESENT".equals(((Map<String, Object>) s).get("presence")))) {
+				parts.add(part);
+			}
 		}
 
 		List<Map<String, Object>> sources = new ArrayList<>();
