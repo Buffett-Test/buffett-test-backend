@@ -71,6 +71,8 @@ services:
     ports: ["8000:8000"]
     environment:
       GMS_KEY: ${GMS_KEY:-}
+      # Processor 작업 DB 런타임 역할(processor README "Backend 공유 환경 인계"). 비면 접수가 503
+      PROCESSOR_DATABASE_URL: ${PROCESSOR_DATABASE_URL:-}
 
   frontend:
     build: ../buffett-test-frontend
