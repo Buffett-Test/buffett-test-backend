@@ -64,8 +64,9 @@ class LabelsTest {
 				seg("전자부품", "DX 부문", "900,000", "백만원", "| DX 부문 | 300,000 |"),   // 숫자가 인용에 없음
 				seg("디스플레이", "SDC", "80,000", "백만원", "SDC 매출 80,000")), EVIDENCE); // 인용이 원문에 없음
 		var l = labels(out);
-		assertEquals(List.of("반도체"), l.stream().map(m -> m.get("label")).toList());
-		assertEquals(1.0, (Double) l.get(0).get("share"), 1e-9);
+		// 매출을 확인하지 못한 부문이 있으면 비중 없이 응답 순서대로 (결정 기록 42절)
+		assertEquals(List.of("반도체", "전자부품", "디스플레이"), l.stream().map(m -> m.get("label")).toList());
+		assertNull(l.get(0).get("share"));
 		assertEquals(2, ((List<?>) out.get("issues")).size());
 		@SuppressWarnings("unchecked")
 		var evidence = (List<Map<String, Object>>) out.get("evidence");
@@ -86,6 +87,24 @@ class LabelsTest {
 				seg("전자부품", "DX 부문", "300,000", "억원", "| DX 부문 | 300,000 |")), EVIDENCE);
 		assertEquals(List.of("반도체", "전자부품"), labels(units).stream().map(m -> m.get("label")).toList());
 		assertNull(labels(units).get(0).get("share"));
+	}
+
+	@Test
+	void 주력_부문_매출을_확인하지_못하면_작은_부문이_100퍼센트가_되지_않게_응답_순서대로() {
+		// 한화오션: 해양 부문 매출은 수출·내수로 나뉘어 합계가 없고, 기타 부문만 숫자가 있다
+		var out = Labels.select(List.of(
+				seg("조선", "해양", null, null, "DS 부문"),
+				seg("기타", "기타", "20,000", "백만원", "| Harman | 20,000 |")), EVIDENCE);
+		assertEquals(List.of("조선", "기타"), labels(out).stream().map(m -> m.get("label")).toList());
+		assertNull(labels(out).get(0).get("share"));
+		assertEquals("CYCLICAL", Labels.companyType("GENERAL", labels(out)));
+
+		// 매출을 확인하지 못한 부문이 음수(△) 조정 행이면 비중은 그대로 계산한다
+		var adjusted = Labels.select(List.of(
+				seg("반도체", "DS 부문", "600,000", "백만원", "| DS 부문 | 600,000 |"),
+				seg("전자부품", "DX 부문", "300,000", "백만원", "| DX 부문 | 300,000 |"),
+				seg("기타", "조정", "△50,000", "백만원", "내부거래 제거")), EVIDENCE);
+		assertEquals(600_000 / 900_000.0, (Double) labels(adjusted).get(0).get("share"), 1e-9);
 	}
 
 	/** 삼성전자 2026 3분기보고서 II-2 표(요소 ②) 그대로. 기타 행은 부문간 내부거래 제거로 음수(△) */
