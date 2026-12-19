@@ -54,6 +54,15 @@ class WeeklyEvaluationScheduler {
 		dispatch(plan.get());
 	}
 
+	/**
+	 * Operator run for the demo (decision record §43): screens the week if nobody staged it and claims its plan now,
+	 * before Sunday 09:00. The week has one claim either way, so the Sunday schedule then finds nothing to run.
+	 */
+	java.util.Optional<WeeklyEvaluationPlan> claimNow(WeeklyEvaluationWindow window, Instant now) {
+		screenUnlessPlanned(window);
+		return store.claimWeeklyPlan(window, now.atZone(ZoneId.of(KST)).toOffsetDateTime(), true);
+	}
+
 	/** Sunday 09:00 screening (시스템구조 §4-1). A plan staged earlier, e.g. by an operator, is kept. */
 	private void screenUnlessPlanned(WeeklyEvaluationWindow window) {
 		if (store.hasWeeklyPlan(window)) {
@@ -66,7 +75,7 @@ class WeeklyEvaluationScheduler {
 		}
 	}
 
-	private void dispatch(WeeklyEvaluationPlan plan) {
+	void dispatch(WeeklyEvaluationPlan plan) {
 		String batchId = plan.batch().batchId();
 		try {
 			Map<String, Object> prepared = runner.prepare(plan.batch(), plan.window(), plan.priceDate(), plan.companyIds());

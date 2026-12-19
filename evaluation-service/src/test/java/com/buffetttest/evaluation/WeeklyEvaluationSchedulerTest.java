@@ -88,6 +88,18 @@ class WeeklyEvaluationSchedulerTest {
 	}
 
 	@Test
+	void anOperatorCanClaimAndDispatchTheWeekBeforeSundayOnlyOnce() {
+		Instant saturdayNight = WINDOW.asOf().toInstant().plusSeconds(12 * 3600);
+		when(store.hasWeeklyPlan(WINDOW)).thenReturn(true);
+		when(store.claimWeeklyPlan(WINDOW, saturdayNight.atOffset(ZoneOffset.ofHours(9)), true))
+				.thenReturn(Optional.of(PLAN)).thenReturn(Optional.empty());
+
+		assertEquals(Optional.of(PLAN), scheduler.claimNow(WINDOW, saturdayNight));
+		assertEquals(Optional.empty(), scheduler.claimNow(WINDOW, saturdayNight), "a claimed week is not run twice");
+		verifyNoInteractions(runner);
+	}
+
+	@Test
 	void doesNotFabricateTargetsForAWeekWithoutAPlan() {
 		when(store.claimWeeklyPlan(WINDOW, WINDOW.evaluationAt())).thenReturn(Optional.empty());
 

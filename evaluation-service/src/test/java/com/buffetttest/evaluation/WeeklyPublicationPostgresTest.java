@@ -238,6 +238,30 @@ class WeeklyPublicationPostgresTest {
 	}
 
 	@Test
+	void anOperatorCanPublishBeforeMondayOnceAndTheScheduleDoesNotSendItAgain() {
+		recordSelection("SEL-1", "FULL", "SELECTED", new SelectionVerification.Verification(true, false, List.of()));
+		Instant saturdayNight = WINDOW.asOf().plusHours(12).toInstant();
+		now.set(saturdayNight);
+
+		PublicationRecords.Decision decision = publication.publishNow(WINDOW, saturdayNight).orElseThrow();
+
+		assertEquals(List.of("CANDIDATES", "SEL-1"), List.of(decision.decision(), decision.selectionId()));
+		assertNotNull(decision.deliveredAt());
+		assertEquals(List.of("GET SEL-1", "POST SEL-1"), calls);
+
+		now.set(CUTOFF.toInstant());
+		publication.run(CUTOFF.toInstant());
+		assertEquals(2, calls.size(), "the Monday run finds the delivered decision and sends nothing");
+	}
+
+	@Test
+	void publishingAWeekWithoutABatchDecidesNothing() {
+		var other = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-13"));
+		assertTrue(publication.publishNow(other, other.asOf().toInstant()).isEmpty());
+		assertTrue(calls.isEmpty());
+	}
+
+	@Test
 	void nothingIsDecidedBeforeMondayNine() {
 		recordSelection("SEL-1", "FULL", "SELECTED", new SelectionVerification.Verification(true, false, List.of()));
 		publication.run(CUTOFF.minusSeconds(1).toInstant());

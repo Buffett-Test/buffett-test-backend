@@ -102,6 +102,21 @@ class EvaluationBatchStorePostgresTest {
 	}
 
 	@Test
+	void anOperatorClaimsTheWeekBeforeSundayOnceAndTheScheduleFindsNothingLeft() {
+		WeeklyEvaluationWindow window = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-20"));
+		WeeklyEvaluationPlan plan = new WeeklyEvaluationPlan(BATCH, window, LocalDate.parse("2026-12-18"), List.of("A", "B"));
+		transaction.executeWithoutResult(status -> store.stageWeeklyPlan(plan));
+		OffsetDateTime saturdayNight = window.asOf().plusHours(12);
+
+		assertTrue(store.claimWeeklyPlan(window, saturdayNight).isEmpty(), "the schedule still waits for Sunday 09:00");
+		assertEquals(plan, store.claimWeeklyPlan(window, saturdayNight, true).orElseThrow());
+		assertTrue(store.claimWeeklyPlan(window, saturdayNight, true).isEmpty());
+		assertTrue(store.claimWeeklyPlan(window, window.evaluationAt()).isEmpty());
+		assertEquals(saturdayNight.toInstant(), jdbc.sql("SELECT claimed_at FROM evaluation_weekly_plan WHERE batch_id = :b")
+				.param("b", BATCH.batchId()).query(OffsetDateTime.class).single().toInstant(), "the real claim time is kept");
+	}
+
+	@Test
 	void weeklyPlanHasOneClaimEvenWhenTwoSchedulersReachTheSameSunday() throws Exception {
 		WeeklyEvaluationWindow window = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-20"));
 		WeeklyEvaluationPlan plan = new WeeklyEvaluationPlan(BATCH, window, LocalDate.parse("2026-12-18"), List.of("A", "B"));
