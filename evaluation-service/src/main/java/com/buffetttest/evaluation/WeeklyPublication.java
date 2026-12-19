@@ -86,20 +86,37 @@ class WeeklyPublication {
 			}
 			return;
 		}
+		publish(batchId.get(), cutoff, now, deadline);
+	}
+
+	/**
+	 * Operator publication for the demo (decision record §43): decides from the selection recorded so far and hands it
+	 * over within an hour from now. The same one decision per batch applies, so the Monday run sends nothing again.
+	 */
+	Optional<PublicationRecords.Decision> publishNow(WeeklyEvaluationWindow window, Instant now) {
+		Optional<String> batchId = records.batchScheduledAt(window.evaluationAt());
+		if (batchId.isEmpty()) {
+			return Optional.empty();
+		}
+		publish(batchId.get(), window.publicationCutoff(), now, now.atOffset(ZoneOffset.UTC).plus(HAND_OVER_WINDOW));
+		return records.find(batchId.get());
+	}
+
+	private void publish(String batchId, OffsetDateTime cutoff, Instant now, OffsetDateTime deadline) {
 		try {
-			Optional<PublicationRecords.Decision> decision = records.find(batchId.get());
+			Optional<PublicationRecords.Decision> decision = records.find(batchId);
 			if (decision.isEmpty()) {
 				if (!now.isBefore(deadline.toInstant())) {
-					log.error("Publication of {} was not decided by {}", batchId.get(), deadline);
+					log.error("Publication of {} was not decided by {}", batchId, deadline);
 					return;
 				}
-				decision = Optional.of(decide(batchId.get(), cutoff));
+				decision = Optional.of(decide(batchId, cutoff));
 			}
 			if (decision.get().handOverOpen()) {
 				handOver(decision.get(), now, deadline);
 			}
 		} catch (RuntimeException ex) {
-			log.error("Publication of {} stopped ({}: {})", batchId.get(), ex.getClass().getSimpleName(), ex.getMessage());
+			log.error("Publication of {} stopped ({}: {})", batchId, ex.getClass().getSimpleName(), ex.getMessage());
 		}
 	}
 

@@ -67,15 +67,23 @@ class EvaluationBatchStore {
 
 	@Transactional
 	public Optional<WeeklyEvaluationPlan> claimWeeklyPlan(WeeklyEvaluationWindow window, OffsetDateTime claimedAt) {
+		return claimWeeklyPlan(window, claimedAt, false);
+	}
+
+	/** {@code beforeSchedule}: an operator run for the demo may claim before Sunday 09:00 (decision record §43). */
+	@Transactional
+	public Optional<WeeklyEvaluationPlan> claimWeeklyPlan(WeeklyEvaluationWindow window, OffsetDateTime claimedAt,
+			boolean beforeSchedule) {
 		return jdbc.sql("""
 				WITH claimed AS (
 				    UPDATE evaluation_weekly_plan SET claimed_at = :claimedAt
-				    WHERE scheduled_at = :scheduledAt AND scheduled_at <= :claimedAt AND claimed_at IS NULL
+				    WHERE scheduled_at = :scheduledAt AND (:beforeSchedule OR scheduled_at <= :claimedAt) AND claimed_at IS NULL
 				    RETURNING batch_id, company_ids
 				)
 				SELECT batch.batch_id, batch.as_of, batch.price_date, batch.conditions, claimed.company_ids
 				FROM claimed JOIN evaluation_batch batch ON batch.batch_id = claimed.batch_id
 				""").param("claimedAt", claimedAt).param("scheduledAt", window.evaluationAt())
+				.param("beforeSchedule", beforeSchedule)
 				.query((rs, row) -> new WeeklyEvaluationPlan(
 						new EvaluationBatch(rs.getString("batch_id"), rs.getObject("as_of", OffsetDateTime.class)
 								.withOffsetSameInstant(window.asOf().getOffset()),
