@@ -71,6 +71,8 @@ services:
     ports: ["8000:8000"]
     environment:
       GMS_KEY: ${GMS_KEY:-}
+      # Small·Large 평가 엔진: gms(실제 모델, GMS_KEY 필요·크레딧 사용) 또는 fake. 비우면 fake
+      PROCESSOR_ENGINE: ${PROCESSOR_ENGINE:-}
       # 가짜 엔진 시나리오(M1-02 검증용, processor README). 비우면 기존 가짜 엔진
       FAKE_SCENARIO: ${FAKE_SCENARIO:-}
       # Processor 작업 DB 런타임 역할(processor README "Backend 공유 환경 인계"). 비면 접수가 503
