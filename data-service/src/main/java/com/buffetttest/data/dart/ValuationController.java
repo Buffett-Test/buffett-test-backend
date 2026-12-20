@@ -6,7 +6,6 @@ import static com.buffetttest.data.dart.Elements.obj;
 import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 
-import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -202,17 +201,13 @@ public class ValuationController {
 		String basis = fs.equals("CFS") ? "연결" : "별도";
 		Map<String, Object> metrics = Metrics.build((Long) market.get("marketCap"), ttm, latestLabel, years, quarters, basis);
 
-		// KRX 출처. Open API 시세는 다음 영업일 08:00에 갱신된다(KRX FAQ, 결정 기록 14절)
+		// KRX 출처
 		String krxId = "S" + (sources.size() + 1);
-		LocalDate trade = LocalDate.parse(priceDate, YMD), next = trade.plusDays(1);
-		while (next.getDayOfWeek() == DayOfWeek.SATURDAY || next.getDayOfWeek() == DayOfWeek.SUNDAY) {
-			next = next.plusDays(1);
-		}
+		LocalDate trade = LocalDate.parse(priceDate, YMD);
 		LocalDate from = trade.minusYears(5).minusDays(10);
 		List<PriceHistory.Day> history = krx.history(stockCode, from, priceDate);
-		// ponytail: 다음 평일을 가용 시각으로 본다. 그날이 휴장일이면 실제 공개는 더 늦다
 		sources.add(obj("sourceId", krxId, "kind", "KRX_PRICE", "versionId", "krx-" + stockCode + "-" + priceDate,
-				"observationDate", trade.toString(), "availability", obj("availableBy", next + "T08:00:00+09:00", "method", "SOURCE_RECORD",
+				"observationDate", trade.toString(), "availability", obj("availableBy", priceAvailableBy(trade), "method", "SOURCE_RECORD",
 						"recordRef", "records/krx/" + priceDate + "/" + stockCode)));
 
 		List<String> dartIds = new ArrayList<>(ids.values()), all = new ArrayList<>(dartIds);
@@ -243,6 +238,11 @@ public class ValuationController {
 				"basis", obj("consolidation", fs.equals("CFS") ? "CONSOLIDATED" : "SEPARATE", "currency", "KRW", "amountUnit", "WON"),
 				"sources", sources, "fieldSources", fieldSources,
 				"sections", obj("valuation", valuation, "priceHistory", priceHistory), "issues", issues);
+	}
+
+	/** KRX 시세의 가용 시각: 거래일 다음 날 08:00 KST(결정 기록 36절). 금요일 종가를 토요일 09:00 마감에 쓴다 */
+	static String priceAvailableBy(LocalDate trade) {
+		return trade.plusDays(1) + "T08:00:00+09:00";
 	}
 
 	/** 상장 자회사 지분 시가(보유 주식 수 × priceDate 종가) ÷ 시가총액. 보유 목록이 없으면 null */
