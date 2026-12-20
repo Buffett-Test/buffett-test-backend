@@ -124,7 +124,13 @@ class WeeklyEvaluationRunner {
 	 * Returns empty when no company completed, so Large is not called for a batch without any document.
 	 */
 	Optional<SelectionStart> selectAfterSmall(WeeklyEvaluationPlan plan, Map<String, SmallSubmission> submissions) {
-		Instant deadline = plan.window().publicationCutoff().toInstant().minus(largeMargin);
+		return selectAfterSmall(plan, submissions, plan.window().publicationCutoff().toInstant());
+	}
+
+	/** As above, collecting until the given cutoff minus the Large margin (operator runs, decision record §45). */
+	Optional<SelectionStart> selectAfterSmall(WeeklyEvaluationPlan plan, Map<String, SmallSubmission> submissions,
+			Instant cutoff) {
+		Instant deadline = cutoff.minus(largeMargin);
 		List<SelectionEntry> entries = collectSmallResults(plan.batch(), plan.companyIds(), submissions, deadline);
 		if (entries.stream().noneMatch(entry -> entry.runStatus() == RunStatus.COMPLETED)) {
 			return Optional.empty();
@@ -203,8 +209,13 @@ class WeeklyEvaluationRunner {
 
 	/** Large result collection for the weekly run: until the publication cutoff plus the late-record window. */
 	Optional<EvaluationBatchStore.TerminalResult> recordSelection(WeeklyEvaluationPlan plan, String selectionId) {
-		return recordSelection(plan.batch(), selectionId,
-				plan.window().publicationCutoff().toInstant().plus(lateRecordWindow));
+		return recordSelection(plan, selectionId, plan.window().publicationCutoff().toInstant());
+	}
+
+	/** As above, until the given cutoff plus the late-record window (operator runs, decision record §45). */
+	Optional<EvaluationBatchStore.TerminalResult> recordSelection(WeeklyEvaluationPlan plan, String selectionId,
+			Instant cutoff) {
+		return recordSelection(plan.batch(), selectionId, cutoff.plus(lateRecordWindow));
 	}
 
 	private List<SelectionEntry> collect(EvaluationBatch batch, List<String> companyIds, Map<String, String> pending,

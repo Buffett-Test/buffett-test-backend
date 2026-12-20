@@ -162,6 +162,17 @@ class WeeklyEvaluationHistoryTest {
 	}
 
 	@Test
+	void anOperatorRunWaitsForTheLargeJobUntilItsOwnCutoffPlusTheWindow() {
+		when(store.acknowledgedSelectionJob("2026-W49", "SEL-1")).thenReturn(Optional.of("JOB-L"));
+		when(clients.getJob("JOB-L")).thenReturn(Map.of("jobId", "JOB-L", "status", "RUNNING"));
+		Instant operatorCutoff = CUTOFF.plus(Duration.ofDays(10));
+
+		assertTrue(runner.recordSelection(plan(), "SEL-1", operatorCutoff).isEmpty());
+
+		assertTrue(!now.get().isBefore(operatorCutoff.plus(Duration.ofHours(24))));
+	}
+
+	@Test
 	void aLargeResultForAnotherSelectionIsNotRecorded() {
 		when(store.acknowledgedSelectionJob("2026-W49", "SEL-1")).thenReturn(Optional.of("JOB-L"));
 		when(clients.getJob("JOB-L")).thenReturn(Map.of("jobId", "JOB-L", "status", "COMPLETED",

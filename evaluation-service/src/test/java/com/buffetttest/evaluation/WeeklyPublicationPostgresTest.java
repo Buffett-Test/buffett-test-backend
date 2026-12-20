@@ -240,10 +240,10 @@ class WeeklyPublicationPostgresTest {
 	@Test
 	void anOperatorCanPublishBeforeMondayOnceAndTheScheduleDoesNotSendItAgain() {
 		recordSelection("SEL-1", "FULL", "SELECTED", new SelectionVerification.Verification(true, false, List.of()));
-		Instant saturdayNight = WINDOW.asOf().plusHours(12).toInstant();
-		now.set(saturdayNight);
+		Instant sundayAfternoon = T0.plusHours(3).toInstant();
+		now.set(sundayAfternoon);
 
-		PublicationRecords.Decision decision = publication.publishNow(WINDOW, saturdayNight).orElseThrow();
+		PublicationRecords.Decision decision = publication.publishNow(WINDOW, sundayAfternoon).orElseThrow();
 
 		assertEquals(List.of("CANDIDATES", "SEL-1"), List.of(decision.decision(), decision.selectionId()));
 		assertNotNull(decision.deliveredAt());
@@ -252,6 +252,19 @@ class WeeklyPublicationPostgresTest {
 		now.set(CUTOFF.toInstant());
 		publication.run(CUTOFF.toInstant());
 		assertEquals(2, calls.size(), "the Monday run finds the delivered decision and sends nothing");
+	}
+
+	@Test
+	void anOperatorCanPublishAWeekWhoseResultWasRecordedAfterItsMonday() {
+		OffsetDateTime wednesday = CUTOFF.plusDays(2);
+		recordSelection("SEL-1", "FULL", "SELECTED", new SelectionVerification.Verification(true, false, List.of()), wednesday);
+		now.set(wednesday.plusHours(1).toInstant());
+
+		PublicationRecords.Decision decision = publication.publishNow(WINDOW, now.get()).orElseThrow();
+
+		assertEquals(List.of("CANDIDATES", "SEL-1"), List.of(decision.decision(), decision.selectionId()));
+		assertNotNull(decision.deliveredAt());
+		assertEquals(List.of("GET SEL-1", "POST SEL-1"), calls);
 	}
 
 	@Test
@@ -378,10 +391,15 @@ class WeeklyPublicationPostgresTest {
 
 	private void recordSelection(String selectionId, String completion, String batchResult,
 			SelectionVerification.Verification verification) {
+		recordSelection(selectionId, completion, batchResult, verification, T0.plusHours(1));
+	}
+
+	private void recordSelection(String selectionId, String completion, String batchResult,
+			SelectionVerification.Verification verification, OffsetDateTime recordedAt) {
 		begin(selectionId);
 		store.saveSelectionJob(BATCH.batchId(), selectionId, "JOB-" + selectionId);
 		store.recordSelectionResult(BATCH.batchId(), selectionId,
-				new TerminalResult("COMPLETED", largeResult(selectionId, completion, batchResult), null, T0.plusHours(1)),
+				new TerminalResult("COMPLETED", largeResult(selectionId, completion, batchResult), null, recordedAt),
 				verification);
 	}
 

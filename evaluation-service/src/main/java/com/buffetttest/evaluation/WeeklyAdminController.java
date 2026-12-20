@@ -1,6 +1,8 @@
 package com.buffetttest.evaluation;
 
 import java.time.Clock;
+import java.time.Instant;
+import java.time.Duration;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -53,7 +55,9 @@ class WeeklyAdminController {
 			return ResponseEntity.status(409).body(Map.of("batchId", WeeklyScreeningPlanner.batchId(window),
 					"message", "이미 실행한 주이거나 평가 대상이 없습니다"));
 		}
-		background.execute(() -> scheduler.dispatch(plan.get()));
+		// Collected for a day from now, as the schedule collects from Sunday 09:00 to Monday 09:00 (decision record §45)
+		Instant cutoff = clock.instant().plus(Duration.ofDays(1));
+		background.execute(() -> scheduler.dispatch(plan.get(), cutoff));
 		return ResponseEntity.accepted().body(Map.of("batchId", plan.get().batch().batchId(),
 				"asOf", window.asOf().toString(), "priceDate", plan.get().priceDate().toString(),
 				"companies", plan.get().companyIds().size()));

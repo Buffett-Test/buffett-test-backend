@@ -76,6 +76,11 @@ class WeeklyEvaluationScheduler {
 	}
 
 	void dispatch(WeeklyEvaluationPlan plan) {
+		dispatch(plan, plan.window().publicationCutoff().toInstant());
+	}
+
+	/** Runs the claimed plan, collecting Small and Large results by the given cutoff (decision record §45). */
+	void dispatch(WeeklyEvaluationPlan plan, Instant cutoff) {
 		String batchId = plan.batch().batchId();
 		try {
 			Map<String, Object> prepared = runner.prepare(plan.batch(), plan.window(), plan.priceDate(), plan.companyIds());
@@ -88,7 +93,7 @@ class WeeklyEvaluationScheduler {
 			long accepted = submissions.values().stream().filter(submission -> submission.jobId() != null).count();
 			log.info("Weekly evaluation {}: selected={}, snapshots={}, Small acknowledged={}",
 					batchId, plan.companyIds().size(), snapshots.size(), accepted);
-			var selection = runner.selectAfterSmall(plan, submissions);
+			var selection = runner.selectAfterSmall(plan, submissions, cutoff);
 			if (selection.isEmpty()) {
 				log.warn("Weekly evaluation {} has no completed Small result; Large was not requested", batchId);
 				return;
@@ -99,14 +104,14 @@ class WeeklyEvaluationScheduler {
 			log.info("Weekly evaluation {}: selection {} acknowledged as {} (entries {}, review {})",
 					batchId, selection.get().selectionId(), selection.get().jobId(), counts, review);
 			// Recorded until the cutoff plus the late-record window; a result stored after the cutoff stays internal.
-			var recorded = runner.recordSelection(plan, selection.get().selectionId());
+			var recorded = runner.recordSelection(plan, selection.get().selectionId(), cutoff);
 			if (recorded.isEmpty()) {
 				log.warn("Weekly evaluation {}: selection {} did not finish before the record window closed",
 						batchId, selection.get().selectionId());
 			} else {
 				log.info("Weekly evaluation {}: selection {} recorded as {} at {} ({} the publication cutoff)",
 						batchId, selection.get().selectionId(), recorded.get().status(), recorded.get().recordedAt(),
-						recorded.get().recordedAt().isAfter(plan.window().publicationCutoff()) ? "after" : "by");
+						recorded.get().recordedAt().toInstant().isAfter(cutoff) ? "after" : "by");
 			}
 		} catch (RuntimeException ex) {
 			// Claim stays recorded. A failed response can follow an accepted worker request.

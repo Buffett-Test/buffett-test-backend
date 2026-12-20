@@ -90,15 +90,17 @@ class WeeklyPublication {
 	}
 
 	/**
-	 * Operator publication for the demo (decision record §43): decides from the selection recorded so far and hands it
-	 * over within an hour from now. The same one decision per batch applies, so the Monday run sends nothing again.
+	 * Operator publication for the demo (decision record §43): decides from the selection recorded so far, counting now
+	 * as the cutoff so any week can be published on any day, and hands it over within an hour from now. The same one
+	 * decision per batch applies, so the Monday run sends nothing again.
 	 */
 	Optional<PublicationRecords.Decision> publishNow(WeeklyEvaluationWindow window, Instant now) {
 		Optional<String> batchId = records.batchScheduledAt(window.evaluationAt());
 		if (batchId.isEmpty()) {
 			return Optional.empty();
 		}
-		publish(batchId.get(), window.publicationCutoff(), now, now.atOffset(ZoneOffset.UTC).plus(HAND_OVER_WINDOW));
+		OffsetDateTime cutoff = now.atOffset(ZoneOffset.UTC);
+		publish(batchId.get(), cutoff, now, cutoff.plus(HAND_OVER_WINDOW));
 		return records.find(batchId.get());
 	}
 
