@@ -22,6 +22,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -159,6 +160,37 @@ class WeeklyPublicationPostgresTest {
 		WeeklyEvaluationWindow next = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-27"));
 		assertEquals(List.of("A"), new PreviousWeekCandidates(records).before(next));
 		assertEquals(List.of(), new PreviousWeekCandidates(records).before(WINDOW));
+	}
+
+	@Test
+	void onlyTheAdminLearnsHowManyCompaniesWereEvaluatedWhenAPartialResultIsPublished() {
+		recordPartial(true, 2, 1);
+
+		publication.run(CUTOFF.toInstant());
+		now.set(CUTOFF.plusMinutes(5).toInstant());
+		publication.run(now.get());
+
+		PublicationRecords.Decision decision = records.find(BATCH.batchId()).orElseThrow();
+		assertEquals("CANDIDATES", decision.decision());
+		assertNotNull(decision.deliveredAt());
+		assertEquals(Set.of("selectionId", "kind", "reportUrl", "asOf", "candidates"), decision.request().keySet());
+		String report = jdbc.sql("SELECT report::text FROM evaluation_report").query(String.class).single();
+		assertFalse(report.contains("total") || report.contains("counts"), report);
+		assertEquals(1, alerts.size(), "once per batch");
+		assertEquals("PUBLISHED_PARTIAL", alerts.get(0).get("kind"));
+		assertNull(alerts.get(0).get("reason"));
+		assertEquals("일부 기업의 평가가 빠진 채 후보를 게시합니다. 평가 대상 30곳 중 27곳 평가(실패 2·미평가 0·재검토 1)",
+				alerts.get(0).get("detail"));
+	}
+
+	@Test
+	void aHeldPartialResultTellsTheAdminHowManyCompaniesWereEvaluated() {
+		recordPartial(false, 5, 0);
+
+		publication.run(CUTOFF.toInstant());
+
+		assertEquals("Large 결과가 PARTIAL·SELECTED라 게시하지 않았습니다. 평가 대상 30곳 중 25곳 평가(실패 5·미평가 0·재검토 0)",
+				alerts.get(0).get("detail"));
 	}
 
 	@Test
@@ -401,6 +433,15 @@ class WeeklyPublicationPostgresTest {
 		store.recordSelectionResult(BATCH.batchId(), selectionId,
 				new TerminalResult("COMPLETED", largeResult(selectionId, completion, batchResult), null, recordedAt),
 				verification);
+	}
+
+	private void recordPartial(boolean publishable, int failed, int reviewRequired) {
+		begin("SEL-1");
+		store.saveSelectionJob(BATCH.batchId(), "SEL-1", "JOB-SEL-1");
+		Map<String, Object> result = largeResult("SEL-1", "PARTIAL", "SELECTED");
+		result.put("counts", Map.of("total", 30, "failed", failed, "notEvaluated", 0, "reviewRequired", reviewRequired));
+		store.recordSelectionResult(BATCH.batchId(), "SEL-1", new TerminalResult("COMPLETED", result, null, T0.plusHours(1)),
+				new SelectionVerification.Verification(publishable, false, List.of()));
 	}
 
 	private void begin(String selectionId) {

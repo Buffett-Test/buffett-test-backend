@@ -11,7 +11,8 @@ import com.buffetttest.evaluation.EvaluationBatchStore.SelectionAttempt;
  * <ul>
  * <li>{@code NO_RESULT_BY_CUTOFF}: no current selection, or none recorded by 09:00;</li>
  * <li>{@code NOT_VERIFIED}: recorded without the evaluation service's check;</li>
- * <li>{@code NOT_PUBLISHABLE}: unfinished, partial, failed, incomparable or with check issues.</li>
+ * <li>{@code NOT_PUBLISHABLE}: failed, incomparable, with check issues, or partial with too few companies evaluated or
+ * no candidate.</li>
  * </ul>
  */
 final class PublicationDecision {

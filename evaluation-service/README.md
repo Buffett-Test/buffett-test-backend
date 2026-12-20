@@ -199,7 +199,7 @@ Large가 `COMPLETED`이면 저장된 선정 요청과 결과를 대조해 두 �
 | 집계 | 기업별 판정으로 9개 집계를 다시 세어 Large의 `counts`와 비교한다 |
 | 후보 | 0–3곳, `candidates`가 CANDIDATE 판정 기업과 같고 각 평가 ID가 요청과 같다 |
 | 범위·결과 | `failed + notEvaluated + reviewRequired = 0`이면 FULL, 아니면 PARTIAL. 선정 1곳 이상 SELECTED, 비교 1곳 이상 NO_CANDIDATES_AMONG_COMPARED, 아니면 NO_COMPARABLE |
-| 두 플래그 | `publishable` = STRICT·FULL·선정 1–3. `normalZeroCandidates` = STRICT·FULL·비교 ≥1·선정 0·자료 부족 0·판단 보류 0. Large의 값과 다르면 문제로 기록한다 |
+| 게시 플래그 | 이 서비스의 `publishable` = STRICT·선정 1–3·**평가를 마친 기업이 90% 이상**(30곳 중 27곳, 아래 "일부 기업이 빠진 주의 게시"). 워커가 보고하는 `publishable`은 계약 v2대로 FULL일 때만 참이어야 한다. `normalZeroCandidates` = STRICT·FULL·비교 ≥1·선정 0·자료 부족 0·판단 보류 0. Large의 값과 다르면 문제로 기록한다 |
 | INVALID_INPUT | 후보·판정·비교 제외가 모두 비어 있고 두 플래그가 `false`인지 본다. 기업별 판정은 없다 |
 | 인용 근거(Q5) | 게시 가능한 결과에서 후보의 `selectionReason`·`priceBasis`가 인용한 `[기업/Exx]`가 검증된 문서에 있고 스냅샷 출처 참조를 가진다 |
 | 인용 수치(Q6, `MetricCheck`) | 후보가 인용한 근거를 `evidenceIds`로 가진 지표만 고정 스냅샷과 비교한다. 기준은 `annualMetrics` 제공값이다. 비율은 %로 바꿔 소수 둘째 자리 반올림 값이 같아야 한다. 기간·단위·범위가 다르면 문제다. 제공값이 `null`이면 같은 구성 항목으로 다시 계산한다(PER·PBR = 시가총액 ÷ FY 지배주주 순이익·기말 자본, ROE = 순이익 ÷ 기초·기말 평균 자본). 다시 계산할 수 없는데 값을 냈으면 문제다. 고정 스냅샷을 조회하지 못해도 문제다 |
@@ -266,6 +266,7 @@ Large가 `COMPLETED`이면 저장된 선정 요청과 결과를 대조해 두 �
   - 그 밖(검산 문제, PARTIAL, 기록 없음, B03-02 이전 기록)은 요청을 만들지 않는다(보류).
   - 발송, 같은 `selectionId` 중복 방지와 본문이 다른 요청의 `409`, `UNKNOWN`은 B04에서 한다.
 - **리포트 발급 시각**: 조회 응답의 `issuedAt`을 KST(`+09:00`)로 낸다.
+- **일부 기업이 빠진 주의 게시**(2026-12-20, 팀원 B): 실패·미평가·재검토가 있어도 전체의 90% 이상(`SelectionVerification.MIN_EVALUATED_PERCENT`)을 평가했고 검산 문제 없이 후보가 1~3곳이면 게시한다. 자료 부족·판단 보류·필수조건 미충족은 평가를 마친 것으로 센다. 평가한 기업 수는 채널 글과 리포트에 넣지 않고 관리자 채팅에만 `PUBLISHED_PARTIAL`로 알린다(예: "평가 대상 30곳 중 27곳 평가(실패 2·미평가 0·재검토 1)"). 보류한 `PARTIAL`도 `PUBLICATION_HELD` 설명에 같은 수를 붙인다. 후보가 0곳이면 빠진 기업이 후보였을 수 있으므로 "후보 없음"을 공지하지 않고 보류한다.
 - **인계 예시**(architecture `docs/architecture/examples`): `notification-publish-request.json`(FULL), `notification-publish-no-candidates.json`(ZERO), `report-response.json`(웹 비공개 영역, 제안). 세 파일은 architecture의 FULL·ZERO 예시(`large-request-*.json`, `large-job-completed-*.json`, `snapshot-response.json`, `report-issued.json`)를 `src/test/resources/examples/`에 복사해 이 코드로 만든 값이다. `PublicationExamplesTest`가 같은 입력으로 다시 만들어 인계 예시와 같은지 확인하므로, 코드나 예시 한쪽만 바뀌면 테스트가 실패한다.
 
 ### 검증 (2026-12-11, 기준 1baae0a + 작업 트리)

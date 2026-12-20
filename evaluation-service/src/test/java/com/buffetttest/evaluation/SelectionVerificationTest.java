@@ -139,7 +139,7 @@ class SelectionVerificationTest {
 	}
 
 	@Test
-	void aPartialBatchIsNeverPublishable() {
+	void aSmallPartialBatchIsNotPublishable() {
 		var request = request(new SelectionEntry("000660", null, null, RunStatus.NOT_EVALUATED, null, null));
 		var result = selected();
 		result.put("completion", "PARTIAL");
@@ -156,6 +156,43 @@ class SelectionVerificationTest {
 		result.put("notCompared", List.of());
 		result.put("verdicts", List.of(verdict(SAMSUNG, "EV-1", "CANDIDATE"), verdict("000660", null, "NOT_APPLICABLE")));
 		assertBlocked(verify(request, result), "000660");
+	}
+
+	@Test
+	void aPartialBatchWithAtLeastNineTenthsEvaluatedIsPublishable() {
+		assertTrue(partial(30, 3).publishable(), "27 of 30");
+		assertFalse(partial(30, 4).publishable(), "26 of 30");
+		assertTrue(partial(10, 1).publishable(), "9 of 10");
+		assertFalse(partial(9, 1).publishable(), "8 of 9");
+		assertEquals(List.of(), partial(30, 4).issues(), "too few evaluated is not a defect of the result");
+	}
+
+	@Test
+	void aPartialBatchIsStillCheckedLikeAFullOne() {
+		var request = partialRequest(30, 2);
+		var result = partialResult(30, 2);
+		result.put("candidates", List.of(candidate(SAMSUNG, "EV-1", "[005930/E09]")));
+		assertBlocked(verify(request, result), "검증된 문서에 없음");
+
+		// The worker's own flag keeps its meaning (contract v2 §5: FULL only); the service decides on publication.
+		result = partialResult(30, 2);
+		result.put("publishable", true);
+		assertBlocked(verify(request, result), "publishable");
+	}
+
+	@Test
+	void aPartialBatchWithoutCandidatesIsNotANormalZero() {
+		var result = partialResult(30, 1);
+		result.put("batchResult", "NO_CANDIDATES_AMONG_COMPARED");
+		result.put("candidates", List.of());
+		result.put("verdicts", List.of(verdict(SAMSUNG, "EV-1", "NOT_APPLICABLE")));
+		@SuppressWarnings("unchecked")
+		var counts = (Map<String, Object>) result.get("counts");
+		counts.put("selected", 0);
+		Verification verification = verify(partialRequest(30, 1), result);
+		assertEquals(List.of(), verification.issues());
+		assertFalse(verification.publishable());
+		assertFalse(verification.normalZeroCandidates(), "a missing company might have been a candidate");
 	}
 
 	@Test
@@ -296,6 +333,40 @@ class SelectionVerificationTest {
 
 	private Verification verify(Map<String, Object> request, Map<String, Object> result) {
 		return SelectionVerification.verify(request, result, snapshots);
+	}
+
+	private Verification partial(int total, int unresolved) {
+		return verify(partialRequest(total, unresolved), partialResult(total, unresolved));
+	}
+
+	/** Samsung, then companies that failed, then companies evaluated as short of data. */
+	private static Map<String, Object> partialRequest(int total, int unresolved) {
+		SelectionEntry[] others = new SelectionEntry[total - 1];
+		for (int i = 0; i < others.length; i++) {
+			Map<String, Object> shortOfData = document("X" + i, "EV-X" + i, "SN-X" + i);
+			shortOfData.put("comparability", Map.of("status", "DATA_INSUFFICIENT"));
+			others[i] = i < unresolved
+					? new SelectionEntry("X" + i, "EV-X" + i, "SN-X" + i, RunStatus.FAILED, null, null)
+					: new SelectionEntry("X" + i, "EV-X" + i, "SN-X" + i, RunStatus.COMPLETED,
+							shortOfData, null);
+		}
+		return request(others);
+	}
+
+	private static Map<String, Object> partialResult(int total, int unresolved) {
+		var result = selected();
+		result.put("completion", "PARTIAL");
+		result.put("publishable", false);
+		List<Object> notCompared = new ArrayList<>();
+		for (int i = 0; i < total - 1; i++) {
+			notCompared.add(Map.of("companyId", "X" + i, "evaluationId", "EV-X" + i, "status",
+					i < unresolved ? "FAILED" : "DATA_INSUFFICIENT", "reason", "fixture"));
+		}
+		result.put("notCompared", notCompared);
+		var counts = counts(total, 1, 1, total - 1 - unresolved, 0);
+		counts.put("failed", unresolved);
+		result.put("counts", counts);
+		return result;
 	}
 
 	private String small(Map<String, Object> metric) {

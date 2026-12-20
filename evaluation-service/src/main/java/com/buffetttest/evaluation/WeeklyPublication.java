@@ -148,9 +148,30 @@ class WeeklyPublication {
 		if (records.insert(decision)) {
 			log.info("Publication of {} decided: {} {}", batchId, decision.decision(),
 					hold.map(PublicationDecision.Hold::reason).orElse(selectionId));
-			hold.ifPresent(h -> alert("PUBLICATION_HELD", batchId, selectionId, h.reason(), h.detail()));
+			Optional<String> evaluated = partialCounts(batchId, cutoff);
+			if (hold.isPresent()) {
+				alert("PUBLICATION_HELD", batchId, selectionId, hold.get().reason(),
+						hold.get().detail() + evaluated.map(counts -> ". " + counts).orElse(""));
+			} else if (evaluated.isPresent()) {
+				alert("PUBLISHED_PARTIAL", batchId, selectionId, null,
+						"일부 기업의 평가가 빠진 채 후보를 게시합니다. " + evaluated.get());
+			}
 		}
 		return records.find(batchId).orElseThrow();
+	}
+
+	/** How many companies of a PARTIAL result were evaluated. For the admin only: readers are not told. */
+	private Optional<String> partialCounts(String batchId, OffsetDateTime cutoff) {
+		Map<String, Object> result = store.currentSelectionRecordedBy(batchId, cutoff)
+				.map(EvaluationBatchStore.RecordedSelection::result).orElse(Map.of());
+		if (!"PARTIAL".equals(result.get("completion")) || !(result.get("counts") instanceof Map<?, ?> counts)
+				|| !(counts.get("total") instanceof Integer total) || !(counts.get("failed") instanceof Integer failed)
+				|| !(counts.get("notEvaluated") instanceof Integer notEvaluated)
+				|| !(counts.get("reviewRequired") instanceof Integer reviewRequired)) {
+			return Optional.empty();
+		}
+		return Optional.of("평가 대상 " + total + "곳 중 " + (total - failed - notEvaluated - reviewRequired) + "곳 평가(실패 "
+				+ failed + "·미평가 " + notEvaluated + "·재검토 " + reviewRequired + ")");
 	}
 
 	private void handOver(PublicationRecords.Decision decision, Instant now, OffsetDateTime deadline) {
