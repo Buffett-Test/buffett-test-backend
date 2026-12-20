@@ -83,9 +83,9 @@
 
 | 기업 상태 | Large 항목 |
 | --- | --- |
-| 스냅샷 실패, 또는 접수 응답을 받지 못함(`jobId` 없음) | `NOT_EVALUATED`, 기대 ID `null`. 결과가 불명확한 접수는 다시 제출하지 않는다 |
+| 스냅샷 실패, 또는 접수 응답을 다시 제출해도 받지 못함(`jobId` 없음) | `NOT_EVALUATED`, 기대 ID `null` |
 | 마감까지 `QUEUED`·`RUNNING`, 또는 조회 실패 | `NOT_EVALUATED`, 고정된 평가·스냅샷 ID 유지 |
-| `FAILED` | `FAILED`, 고정된 ID 유지 |
+| `FAILED`(아래 자동 재평가도 실패) | `FAILED`, 현재 시도의 ID 유지 |
 | `COMPLETED`이고 검증 통과 | `COMPLETED` + `evaluation`(Small 결과) |
 | `COMPLETED`이고 검증 실패 | `COMPLETED` + `evaluation: null` + `reviewReason`(Large가 `REVIEW_REQUIRED`로 집계) |
 
@@ -121,6 +121,23 @@
 - 실행 결과: `:evaluation-service:test :evaluation-service:bootJar --rerun-tasks` 종료 코드 0, 81건 통과, 실패 0, 스킵 0.
 - 실제 Processor에서 Small 복구는 관찰하지 못했다. 가짜 모델이 실패를 내지 않기 때문이며, 복구는 단위·PostgreSQL 테스트로만 확인했다.
 
+## 실패한 작업의 자동 재시도 (2026-12-20)
+
+한 기업만 실패해도 배치가 `PARTIAL`이 되어 게시되지 않으므로, 주간 실행(예약·수동)이 실패한 작업을 한 번씩만 다시 시도한다. 게시 기준은 바꾸지 않는다.
+
+| 경우 | 동작 |
+| --- | --- |
+| Small·Large 접수 응답 없음 | 같은 `evaluationId`·`selectionId`로 한 번 다시 제출. 워커가 기존 작업을 돌려주므로 중복 작업이 없다 |
+| Small `FAILED` | 실패를 기록하고 같은 스냅샷, 새 `evaluationId`로 한 번 재평가(`recoverSmall`). 또 실패하면 `FAILED`로 Large에 보낸다 |
+| Large `FAILED` | 같은 항목, 새 `selectionId`로 한 번 재선정(`reselectFailed`) |
+| `INPUT_INVALID` | 같은 입력이면 다시 실패하므로 재시도하지 않는다 |
+
+- 재시도 전 `evaluation.retry-delay`(기본 5분)를 기다린다. 남은 시간이 그보다 짧으면 재시도하지 않는다.
+- 첫 Small 작업은 수집 시간의 절반까지만 기다린 뒤 재평가를 시작한다. 그때까지 안 끝난 작업은 수집 마감까지 계속 기다린다.
+- `LLM_RESULT_LOST`는 모델이 이미 처리했을 수 있어 재평가하면 크레딧이 두 번 들 수 있다.
+- 스냅샷을 만들지 못한 기업, 마감까지 안 끝난 작업, `REVIEW_REQUIRED`, 검산에서 막힌 선정, 실행 중 서비스 재시작은 자동 재시도 대상이 아니다.
+- 검증: `WeeklyEvaluationRecoveryTest`, `WeeklyEvaluationSchedulerTest`, `EvaluationBatchStorePostgresTest`(Small 실패 → 재평가 → Large 실패 → 재선정이 정시 판정까지 이어지고 실패 기록이 남음).
+
 ## B02 후속 작업: 인계와 결정 대기 (2026-12-11 기준)
 
 홈 서버 구축과 세부 결정은 아직 끝나지 않았다. 아래 항목은 B02 체크를 완료로 판정하거나 기본값을 확정하는 데 필요하다. B02-04와 B03의 로컬 개발·회귀는 이 항목들 없이 진행할 수 있다.
@@ -139,7 +156,7 @@
 | --- | --- | --- | --- | --- |
 | 1 | Small 수집 마감 | 월요일 09:00 − `evaluation.large-margin`(3시간) = 월 06:00 KST | 실제 모델의 Small·Large 소요 시간에 맞춰 조정. 짧으면 미완료 기업이 `NOT_EVALUATED`가 되어 PARTIAL로 게시가 막힌다 | 실제 모델(Q02) 확정 뒤 Processor 담당 |
 | 2 | Small 조회 간격 | `evaluation.small-poll-interval` 10초 | 운영 부하만 바뀐다 | 홈 서버 구성 뒤 |
-| 3 | 접수 응답이 없던 Small | 다시 제출하지 않고 `NOT_EVALUATED`(B02-04에서도 유지) | 같은 `evaluationId` 재제출은 Processor가 기존 작업을 돌려주므로 중복 작업은 생기지 않는다. 다만 "결과가 불명확한 외부 처리는 상태 확인 전 다시 제출하지 않는다"는 원칙과 맞춰야 해서 팀 결정으로 남긴다 | 팀 결정, B07 관리자 |
+| 3 | 접수 응답이 없던 Small | **2026-12-20 변경(팀원 B)**: 같은 `evaluationId`로 한 번 다시 제출한다. 팀에 공유할 것 | 같은 `evaluationId` 재제출은 Processor가 기존 작업을 돌려주므로 중복 작업은 생기지 않는다. 다만 "결과가 불명확한 외부 처리는 상태 확인 전 다시 제출하지 않는다"는 원칙과 맞춰야 해서 팀 결정으로 남긴다 | 팀 결정, B07 관리자 |
 | 4 | 마감까지 끝나지 않은 Small | `NOT_EVALUATED`(고정 ID 유지) → 배치는 PARTIAL | 계약 v2상 PARTIAL은 게시 대상이 아니다. 그 주 결과를 내부 기록으로만 남길지, 관리자 재선정으로 이어갈지 정해야 한다 | B04 게시 경계, B07 관리자 |
 | 5 | 완료한 Small이 0건 | Large를 부르지 않고 기록만 남긴다 | 선정 결과가 없는 배치를 알림에서 어떻게 다룰지(공지 없음 또는 별도 안내) | B04 |
 | 6 | Large 요청 본문 보존 | **B02-04에서 해결**: 요청 본문 전체와 시작 시각을 저장한다 | — | — |
@@ -191,7 +208,7 @@ B02-03의 ID·스냅샷·승인 조건·근거 경로 검사에 다음을 더했
 
 ### Large 후: 선정 결과 검산(`SelectionVerification`)
 
-Large가 `COMPLETED`이면 저장된 선정 요청과 결과를 대조해 두 플래그를 다시 계산한다. 문제가 하나라도 있으면 두 플래그는 `false`다. 자동 재선정은 하지 않고 사유를 기록한다.
+Large가 `COMPLETED`이면 저장된 선정 요청과 결과를 대조해 두 플래그를 다시 계산한다. 문제가 하나라도 있으면 두 플래그는 `false`다. 검산에서 막힌 결과는 자동 재선정하지 않고 사유를 기록한다(자동 재선정은 Large 작업이 `FAILED`일 때만).
 
 | 검사 | 내용 |
 | --- | --- |
@@ -356,4 +373,4 @@ Remove-Item Env:B02_TEST_JDBC_URL, Env:B02_TEST_JDBC_USER, Env:B02_TEST_JDBC_PAS
 
 - 이미지는 Compose와 같은 `postgres:19`다. 55432가 사용 중이면 5432보다 큰 다른 포트로 바꾸고 URL도 함께 바꾼다.
 - `--rerun-tasks`로 이전 결과의 재사용을 막는다.
-- 실행 여부는 `build/test-results/test/TEST-com.buffetttest.evaluation.EvaluationBatchStorePostgresTest.xml`의 `tests="13" skipped="0" failures="0"`와 `TEST-com.buffetttest.evaluation.WeeklyPublicationPostgresTest.xml`의 `tests="13" skipped="0" failures="0"`로 확인한다. 건너뛰었다면 DB 테스트가 실행되지 않은 것이다.
+- 실행 여부는 `build/test-results/test/TEST-com.buffetttest.evaluation.EvaluationBatchStorePostgresTest.xml`의 `tests="15" skipped="0" failures="0"`와 `TEST-com.buffetttest.evaluation.WeeklyPublicationPostgresTest.xml`의 `tests="16" skipped="0" failures="0"`로 확인한다. 건너뛰었다면 DB 테스트가 실행되지 않은 것이다.

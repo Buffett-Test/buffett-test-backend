@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.verify;
@@ -114,6 +115,26 @@ class WeeklyEvaluationSchedulerTest {
 
 		verify(runner).selectAfterSmall(PLAN, submissions, operatorCutoff);
 		verify(runner).recordSelection(PLAN, "SEL-1", operatorCutoff);
+	}
+
+	@Test
+	void aFailedLargeIsSelectedAgainOnceAndItsResultIsRecorded() {
+		Instant cutoff = WINDOW.publicationCutoff().toInstant();
+		when(runner.prepare(BATCH, WINDOW, PLAN.priceDate(), PLAN.companyIds())).thenReturn(Map.of(
+				"snapshots", List.of(Map.of("companyId", "A", "snapshotId", "SN-A")), "failed", List.of()));
+		var first = new WeeklyEvaluationRunner.SelectionStart("SEL-1", "JOB-L1", List.of());
+		var second = new WeeklyEvaluationRunner.SelectionStart("SEL-2", "JOB-L2", List.of());
+		var failed = new EvaluationBatchStore.TerminalResult("FAILED", null, Map.of("code", "LLM_UNAVAILABLE"),
+				WINDOW.evaluationAt());
+		when(runner.selectAfterSmall(PLAN, Map.of(), cutoff)).thenReturn(Optional.of(first));
+		when(runner.recordSelection(PLAN, "SEL-1", cutoff)).thenReturn(Optional.of(failed));
+		when(runner.reselectFailed(PLAN, first, failed, cutoff)).thenReturn(Optional.of(second));
+		when(runner.recordSelection(PLAN, "SEL-2", cutoff)).thenReturn(Optional.of(failed));
+
+		scheduler.dispatch(PLAN, cutoff);
+
+		verify(runner).recordSelection(PLAN, "SEL-2", cutoff);
+		verify(runner, never()).reselectFailed(PLAN, second, failed, cutoff);
 	}
 
 	@Test

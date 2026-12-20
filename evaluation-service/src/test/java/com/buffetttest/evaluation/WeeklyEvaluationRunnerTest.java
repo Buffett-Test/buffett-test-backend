@@ -15,6 +15,8 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
@@ -38,7 +40,8 @@ class WeeklyEvaluationRunnerTest {
 
 	private final EvaluationBatchStore store = mock(EvaluationBatchStore.class);
 	private final EvaluationClients clients = mock(EvaluationClients.class);
-	private final WeeklyEvaluationRunner runner = new WeeklyEvaluationRunner(store, clients);
+	private final WeeklyEvaluationRunner runner = new WeeklyEvaluationRunner(store, clients,
+			Clock.systemUTC(), duration -> { }, Duration.ofSeconds(10), Duration.ofHours(3));
 
 	@Test
 	void rejectsWrongCutoffBeforeRegisteringOrInvokingServices() {

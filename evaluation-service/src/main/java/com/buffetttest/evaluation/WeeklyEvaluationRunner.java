@@ -39,14 +39,16 @@ class WeeklyEvaluationRunner {
 	private final Duration pollInterval;
 	private final Duration largeMargin;
 	private final Duration lateRecordWindow;
+	private final Duration retryDelay;
 
 	@Autowired
 	WeeklyEvaluationRunner(EvaluationBatchStore store, EvaluationClients clients,
 			@Value("${evaluation.small-poll-interval:PT10S}") Duration pollInterval,
 			@Value("${evaluation.large-margin:PT3H}") Duration largeMargin,
-			@Value("${evaluation.late-record-window:PT24H}") Duration lateRecordWindow) {
+			@Value("${evaluation.late-record-window:PT24H}") Duration lateRecordWindow,
+			@Value("${evaluation.retry-delay:PT5M}") Duration retryDelay) {
 		this(store, clients, Clock.systemUTC(), duration -> Thread.sleep(duration), pollInterval, largeMargin,
-				lateRecordWindow);
+				lateRecordWindow, retryDelay);
 	}
 
 	WeeklyEvaluationRunner(EvaluationBatchStore store, EvaluationClients clients) {
@@ -61,7 +63,13 @@ class WeeklyEvaluationRunner {
 
 	WeeklyEvaluationRunner(EvaluationBatchStore store, EvaluationClients clients, Clock clock, Sleeper sleeper,
 			Duration pollInterval, Duration largeMargin, Duration lateRecordWindow) {
-		if (pollInterval.isNegative() || pollInterval.isZero() || largeMargin.isNegative() || lateRecordWindow.isNegative()) {
+		this(store, clients, clock, sleeper, pollInterval, largeMargin, lateRecordWindow, Duration.ofMinutes(5));
+	}
+
+	WeeklyEvaluationRunner(EvaluationBatchStore store, EvaluationClients clients, Clock clock, Sleeper sleeper,
+			Duration pollInterval, Duration largeMargin, Duration lateRecordWindow, Duration retryDelay) {
+		if (pollInterval.isNegative() || pollInterval.isZero() || largeMargin.isNegative() || lateRecordWindow.isNegative()
+				|| retryDelay.isNegative()) {
 			throw new IllegalArgumentException("Polling needs a positive interval and non-negative margins");
 		}
 		this.store = store;
@@ -71,6 +79,7 @@ class WeeklyEvaluationRunner {
 		this.pollInterval = pollInterval;
 		this.largeMargin = largeMargin;
 		this.lateRecordWindow = lateRecordWindow;
+		this.retryDelay = retryDelay;
 	}
 
 	Map<String, Object> prepare(EvaluationBatch batch, WeeklyEvaluationWindow window, LocalDate actualPriceDate,
@@ -94,11 +103,28 @@ class WeeklyEvaluationRunner {
 		return submitSmall(batch, companyId, target, snapshot);
 	}
 
+	/**
+	 * Submits every company in parallel. A submission without an acknowledgement is sent once more under the same
+	 * evaluationId: the worker answers with the job it already has, so a lost answer never starts a second job.
+	 */
 	Map<String, SmallSubmission> startSmallBatch(EvaluationBatch batch, Map<String, String> snapshotsByCompany) {
 		Map<String, String> targets = Map.copyOf(snapshotsByCompany);
 		if (targets.size() > 30) {
 			throw new IllegalArgumentException("Weekly evaluation supports at most 30 companies");
 		}
+		Map<String, SmallSubmission> submissions = submitAll(batch, targets);
+		Map<String, String> unacknowledged = new LinkedHashMap<>(targets);
+		unacknowledged.keySet().removeIf(companyId -> submissions.get(companyId).jobId() != null);
+		if (!unacknowledged.isEmpty()) {
+			log.warn("Weekly evaluation {}: Small submissions of {} were not acknowledged; sending them once more",
+					batch.batchId(), unacknowledged.keySet());
+			pause(retryDelay);
+			submissions.putAll(submitAll(batch, unacknowledged));
+		}
+		return submissions;
+	}
+
+	private Map<String, SmallSubmission> submitAll(EvaluationBatch batch, Map<String, String> targets) {
 		try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
 			Map<String, CompletableFuture<SmallSubmission>> pending = new LinkedHashMap<>();
 			targets.forEach((companyId, snapshotId) -> pending.put(companyId,
@@ -131,25 +157,83 @@ class WeeklyEvaluationRunner {
 	Optional<SelectionStart> selectAfterSmall(WeeklyEvaluationPlan plan, Map<String, SmallSubmission> submissions,
 			Instant cutoff) {
 		Instant deadline = cutoff.minus(largeMargin);
-		List<SelectionEntry> entries = collectSmallResults(plan.batch(), plan.companyIds(), submissions, deadline);
+		Map<String, SmallSubmission> current = retryFailedSmall(plan, submissions, deadline);
+		List<SelectionEntry> entries = collectSmallResults(plan.batch(), plan.companyIds(), current, deadline);
 		if (entries.stream().noneMatch(entry -> entry.runStatus() == RunStatus.COMPLETED)) {
 			return Optional.empty();
 		}
 		String selectionId = "SEL-" + UUID.randomUUID();
-		String jobId = submitSelection(plan.batch(), null, selectionId, entries);
+		String jobId = submitSelectionTwice(plan.batch(), null, selectionId, entries, cutoff);
 		return Optional.of(new SelectionStart(selectionId, jobId, entries));
+	}
+
+	/**
+	 * One failed company makes the batch PARTIAL, which is not published. Each company whose Small job FAILED is
+	 * therefore evaluated once more on its pinned snapshot with a new evaluationId; a second failure stays FAILED.
+	 * The first jobs are awaited for at most half of the collection time, so a stuck job leaves time for the retries.
+	 * A retry without an acknowledgement is sent once more under its own ID, as for the first submission.
+	 */
+	private Map<String, SmallSubmission> retryFailedSmall(WeeklyEvaluationPlan plan, Map<String, SmallSubmission> submissions,
+			Instant deadline) {
+		Instant start = clock.instant();
+		if (!start.isBefore(deadline)) {
+			return submissions;
+		}
+		Map<String, Map<String, Object>> finished = pollUntilFinished(acknowledgedJobs(plan.companyIds(), submissions),
+				start.plus(Duration.between(start, deadline).dividedBy(2)));
+		List<String> failed = finished.entrySet().stream()
+				.filter(job -> "FAILED".equals(job.getValue().get("status")) && mayPassOnRetry(job.getValue().get("error")))
+				.map(Map.Entry::getKey).toList();
+		if (failed.isEmpty() || !waitBeforeRetry(deadline)) {
+			return submissions;
+		}
+		Map<String, SmallSubmission> current = new LinkedHashMap<>(submissions);
+		for (String companyId : failed) {
+			String evaluationId = store.smallTarget(plan.batch().batchId(), companyId).evaluationId();
+			try {
+				current.put(companyId, new SmallSubmission(recoverSmall(plan.batch(), companyId, evaluationId), null));
+			} catch (RuntimeException ex) {
+				log.warn("Weekly evaluation {}: retry of {} was not acknowledged ({})", plan.batch().batchId(), companyId,
+						ex.getClass().getSimpleName());
+				SmallTarget target = store.smallTarget(plan.batch().batchId(), companyId);
+				if (!evaluationId.equals(target.evaluationId())) {
+					// The new attempt is current but has no job; before that point the failed attempt stays current.
+					current.put(companyId, attemptSmallSubmission(plan.batch(), companyId, target.snapshotId()));
+				}
+			}
+		}
+		log.info("Weekly evaluation {}: failed Small evaluations retried for {}", plan.batch().batchId(), failed);
+		return current;
+	}
+
+	/** INPUT_INVALID fails the same way on the same input; the other worker errors may pass on a new attempt. */
+	private static boolean mayPassOnRetry(Object error) {
+		return !(error instanceof Map<?, ?> fields) || !"INPUT_INVALID".equals(fields.get("code"));
+	}
+
+	/** Gives a short outage time to pass. False, without waiting, when the limit would be reached first. */
+	private boolean waitBeforeRetry(Instant limit) {
+		if (!clock.instant().plus(retryDelay).isBefore(limit)) {
+			return false;
+		}
+		pause(retryDelay);
+		return true;
+	}
+
+	private static Map<String, String> acknowledgedJobs(List<String> companyIds, Map<String, SmallSubmission> submissions) {
+		Map<String, String> jobs = new LinkedHashMap<>();
+		for (String companyId : companyIds) {
+			SmallSubmission submission = submissions.get(companyId);
+			if (submission != null && submission.jobId() != null) {
+				jobs.put(companyId, submission.jobId());
+			}
+		}
+		return jobs;
 	}
 
 	List<SelectionEntry> collectSmallResults(EvaluationBatch batch, List<String> companyIds,
 			Map<String, SmallSubmission> submissions, Instant deadline) {
-		Map<String, String> pending = new LinkedHashMap<>();
-		for (String companyId : companyIds) {
-			SmallSubmission submission = submissions.get(companyId);
-			if (submission != null && submission.jobId() != null) {
-				pending.put(companyId, submission.jobId());
-			}
-		}
-		return collect(batch, companyIds, pending, deadline);
+		return collect(batch, companyIds, acknowledgedJobs(companyIds, submissions), deadline);
 	}
 
 	/**
@@ -218,6 +302,36 @@ class WeeklyEvaluationRunner {
 		return recordSelection(plan.batch(), selectionId, cutoff.plus(lateRecordWindow));
 	}
 
+	/**
+	 * Requests a selection whose Large job FAILED once more, with the same entries and a new selectionId that replaces
+	 * the failed one. Empty when it did not fail, would fail the same way, or the publication cutoff is too close. A
+	 * completed result that did not pass {@link SelectionVerification} is not requested again.
+	 */
+	Optional<SelectionStart> reselectFailed(WeeklyEvaluationPlan plan, SelectionStart failed,
+			EvaluationBatchStore.TerminalResult terminal, Instant cutoff) {
+		if (!"FAILED".equals(terminal.status()) || !mayPassOnRetry(terminal.error()) || !waitBeforeRetry(cutoff)) {
+			return Optional.empty();
+		}
+		String selectionId = "SEL-" + UUID.randomUUID();
+		String jobId = submitSelectionTwice(plan.batch(), failed.selectionId(), selectionId, failed.entries(), cutoff);
+		return Optional.of(new SelectionStart(selectionId, jobId, failed.entries()));
+	}
+
+	/** A selection request without an acknowledgement is sent once more under the same selectionId, like a Small one. */
+	private String submitSelectionTwice(EvaluationBatch batch, String expectedSelectionId, String selectionId,
+			List<SelectionEntry> entries, Instant cutoff) {
+		try {
+			return submitSelection(batch, expectedSelectionId, selectionId, entries);
+		} catch (RuntimeException ex) {
+			log.warn("Weekly evaluation {}: selection {} was not acknowledged ({})", batch.batchId(), selectionId,
+					ex.getClass().getSimpleName());
+			if (!waitBeforeRetry(cutoff)) {
+				throw ex;
+			}
+			return submitSelection(batch, expectedSelectionId, selectionId, entries);
+		}
+	}
+
 	private List<SelectionEntry> collect(EvaluationBatch batch, List<String> companyIds, Map<String, String> pending,
 			Instant deadline) {
 		store.requireInputs(batch);
@@ -266,12 +380,16 @@ class WeeklyEvaluationRunner {
 			if (pending.isEmpty() || remaining.isNegative() || remaining.isZero()) {
 				return finished;
 			}
-			try {
-				sleeper.sleep(remaining.compareTo(pollInterval) < 0 ? remaining : pollInterval);
-			} catch (InterruptedException ex) {
-				Thread.currentThread().interrupt();
-				throw new IllegalStateException("Interrupted while waiting for Processor jobs", ex);
-			}
+			pause(remaining.compareTo(pollInterval) < 0 ? remaining : pollInterval);
+		}
+	}
+
+	private void pause(Duration duration) {
+		try {
+			sleeper.sleep(duration);
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			throw new IllegalStateException("Interrupted while waiting for Processor jobs", ex);
 		}
 	}
 
