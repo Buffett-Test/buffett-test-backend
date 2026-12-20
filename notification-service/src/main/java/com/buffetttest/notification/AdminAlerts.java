@@ -24,7 +24,8 @@ class AdminAlerts {
 	private static final Logger log = LoggerFactory.getLogger(AdminAlerts.class);
 	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 	/** Alerts the evaluation service asks for; the Telegram ones are raised here. */
-	private static final Set<String> REQUESTED_KINDS = Set.of("PUBLICATION_HELD", "DELIVERY_FAILED");
+	private static final Set<String> REQUESTED_KINDS = Set.of("PUBLICATION_HELD", "PUBLISHED_PARTIAL",
+			"DELIVERY_FAILED");
 	private static final Set<String> HOLD_REASONS = Set.of("NO_RESULT_BY_CUTOFF", "NOT_PUBLISHABLE", "NOT_VERIFIED");
 
 	record Alert(String kind, String batchId, String selectionId, String reason, String detail, OffsetDateTime occurredAt) {

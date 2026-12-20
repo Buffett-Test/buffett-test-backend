@@ -18,7 +18,9 @@ import java.util.regex.Pattern;
  * <li>every company's outcome is one its request entry allows, the counts match those outcomes, there are 0~3
  * candidates and they are exactly the {@code CANDIDATE} verdicts, and completion and batch result follow from the
  * counts;</li>
- * <li>the worker's own flags equal the flags recomputed from the counts;</li>
+ * <li>the worker's own flags equal the flags recomputed from the counts (the worker calls only a FULL batch
+ * publishable; the service also publishes one with at least {@link #MIN_EVALUATED_PERCENT}% of its companies
+ * evaluated);</li>
  * <li>for a publishable result, each evidence ID a candidate's selection reason or price basis cites exists in that
  * company's verified document with snapshot references, and each metric of the candidate backed by its cited
  * evidence matches the candidate's pinned snapshot ({@link MetricCheck}).</li>
@@ -34,6 +36,9 @@ final class SelectionVerification {
 	private static final Map<String, String> STATUS_COUNTS = Map.of("DATA_INSUFFICIENT", "dataInsufficient",
 			"JUDGMENT_DEFERRED", "judgmentDeferred", "MINIMUM_CONDITION_FAILED", "minimumConditionFailed",
 			"FAILED", "failed", "NOT_EVALUATED", "notEvaluated", "REVIEW_REQUIRED", "reviewRequired");
+
+	/** Share of the batch that must be evaluated (not failed, unevaluated or in review) to publish its candidates. */
+	static final int MIN_EVALUATED_PERCENT = 90;
 
 	private SelectionVerification() {}
 
@@ -110,20 +115,22 @@ final class SelectionVerification {
 
 		int selected = counts.get("selected");
 		int compared = counts.get("compared");
-		String expectedCompletion = counts.get("failed") + counts.get("notEvaluated") + counts.get("reviewRequired") == 0
-				? "FULL" : "PARTIAL";
+		int total = counts.get("total");
+		int evaluated = total - counts.get("failed") - counts.get("notEvaluated") - counts.get("reviewRequired");
+		String expectedCompletion = evaluated == total ? "FULL" : "PARTIAL";
 		String expectedResult = selected > 0 ? "SELECTED" : compared > 0 ? "NO_CANDIDATES_AMONG_COMPARED" : "NO_COMPARABLE";
 		if (!expectedCompletion.equals(completion) || !expectedResult.equals(batchResult)) {
 			issues.add("completion·batchResult가 집계와 다름: " + expectedCompletion + "·" + expectedResult + "이어야 함");
 		}
 
 		boolean full = strict && "FULL".equals(expectedCompletion);
-		boolean publishable = full && selected >= 1 && selected <= 3;
+		boolean workerPublishable = full && selected >= 1 && selected <= 3;
+		boolean publishable = strict && selected >= 1 && selected <= 3 && evaluated * 100 >= total * MIN_EVALUATED_PERCENT;
 		boolean normalZero = full && compared >= 1 && selected == 0 && counts.get("dataInsufficient") == 0
 				&& counts.get("judgmentDeferred") == 0;
-		if (!Objects.equals(result.get("publishable"), publishable)
+		if (!Objects.equals(result.get("publishable"), workerPublishable)
 				|| !Objects.equals(result.get("normalZeroCandidates"), normalZero)) {
-			issues.add("Large의 publishable·normalZeroCandidates가 다시 계산한 값(" + publishable + "·" + normalZero + ")과 다름");
+			issues.add("Large의 publishable·normalZeroCandidates가 다시 계산한 값(" + workerPublishable + "·" + normalZero + ")과 다름");
 		}
 		if (!issues.isEmpty()) {
 			return new Verification(false, false, issues);

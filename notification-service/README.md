@@ -10,7 +10,7 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 | --- | --- |
 | `POST /v1/publications` | `202 {"selectionId", "status"}`. 같은 `selectionId`에 같은 본문(JSON 값 비교)이면 새로 게시하지 않고 기존 상태를 돌려준다. 다른 본문은 `409 PUBLICATION_CONFLICT`, 형식 오류(`kind`와 후보 수·링크 불일치, 후보 4곳 이상, 근거 3개 이상, `http(s)` 아닌 링크, 한 메시지에 들어가지 않는 글 포함)는 `400 INVALID_PUBLICATION` |
 | `GET /v1/publications/{selectionId}` | `200 {"selectionId", "status", "postedAt", "attempts", "error"}`, 없으면 `404 PUBLICATION_NOT_FOUND` |
-| `POST /v1/admin-alerts` | `202`(본문 없음). 평가 서비스가 보내는 `PUBLICATION_HELD`·`DELIVERY_FAILED`만 받는다. 형식 오류는 `400 INVALID_ALERT` |
+| `POST /v1/admin-alerts` | `202`(본문 없음). 평가 서비스가 보내는 `PUBLICATION_HELD`·`PUBLISHED_PARTIAL`·`DELIVERY_FAILED`만 받는다. 형식 오류는 `400 INVALID_ALERT` |
 
 오류 본문은 `{"error": 코드}`다. 상태는 `ACCEPTED`·`POSTED`·`FAILED`(`TELEGRAM_REJECTED` 거절, `TELEGRAM_UNAVAILABLE` 재시도 소진)·`UNKNOWN`(`TELEGRAM_RESPONSE_LOST`)이다. 두 `FAILED` 코드 모두 채널에 올라가지 않은 경우다. `INVALID_ALERT`와 `TELEGRAM_UNAVAILABLE`은 2026-12-13 팀원 B가 정했고 결정 기록 30절(PR #26)에 더한다.
 
@@ -33,7 +33,7 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 
 ## 관리자 알림
 
-별도 관리자 채팅(`TELEGRAM_ADMIN_CHAT_ID`, 같은 봇)으로 보낸다. 평가 서비스가 요청한 `PUBLICATION_HELD`·`DELIVERY_FAILED`와 이 서비스가 직접 올리는 `TELEGRAM_FAILED`·`TELEGRAM_UNKNOWN`이다. 배치·선정 ID·사유·설명·시각(KST)과 고지 전문만 담고 리포트 링크는 넣지 않는다. 한 번 보내고 결과는 로그에만 남긴다(봇 토큰은 로그에 남기지 않는다). 관리자 채팅이 비어 있으면 보내지 않고 경고 로그만 남긴다.
+별도 관리자 채팅(`TELEGRAM_ADMIN_CHAT_ID`, 같은 봇)으로 보낸다. 평가 서비스가 요청한 `PUBLICATION_HELD`·`PUBLISHED_PARTIAL`(일부 기업의 평가가 빠진 채 게시, 평가한 기업 수 포함)·`DELIVERY_FAILED`와 이 서비스가 직접 올리는 `TELEGRAM_FAILED`·`TELEGRAM_UNKNOWN`이다. 배치·선정 ID·사유·설명·시각(KST)과 고지 전문만 담고 리포트 링크는 넣지 않는다. 한 번 보내고 결과는 로그에만 남긴다(봇 토큰은 로그에 남기지 않는다). 관리자 채팅이 비어 있으면 보내지 않고 경고 로그만 남긴다.
 
 ## 검증 진입점
 

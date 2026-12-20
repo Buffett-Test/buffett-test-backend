@@ -169,7 +169,7 @@ class PublicationMessageTest {
 	}
 
 	@Test
-	void theEvaluationServiceMaySendOnlyHeldAndDeliveryFailedAlerts() {
+	void theEvaluationServiceMaySendOnlyItsOwnKindsOfAlerts() {
 		for (String kind : List.of("TELEGRAM_FAILED", "TELEGRAM_UNKNOWN", "OTHER")) {
 			Map<String, Object> body = example("notification-admin-alert");
 			body.put("kind", kind);
@@ -185,6 +185,10 @@ class PublicationMessageTest {
 		deliveryFailed.put("kind", "DELIVERY_FAILED");
 		deliveryFailed.put("reason", null);
 		assertEquals("DELIVERY_FAILED", AdminAlerts.Alert.parse(deliveryFailed).kind());
+		Map<String, Object> partial = example("notification-admin-alert");
+		partial.put("kind", "PUBLISHED_PARTIAL");
+		partial.put("reason", null);
+		assertEquals("PUBLISHED_PARTIAL", AdminAlerts.Alert.parse(partial).kind());
 	}
 
 	static Map<String, Object> evidence(String id, String excerpt) {
