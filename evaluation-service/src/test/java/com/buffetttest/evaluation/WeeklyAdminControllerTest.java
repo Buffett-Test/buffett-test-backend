@@ -43,10 +43,11 @@ class WeeklyAdminControllerTest {
 		assertEquals(202, response.getStatusCode().value());
 		assertEquals(Map.of("batchId", "2026-W51", "asOf", "2026-12-19T09:00+09:00", "priceDate", "2026-12-18",
 				"companies", 2), response.getBody());
-		verify(scheduler, never()).dispatch(any());
+		verify(scheduler, never()).dispatch(any(), any());
 		assertEquals(1, background.size());
 		background.getFirst().run();
-		verify(scheduler).dispatch(PLAN);
+		// Manual runs collect until a day after the start, like Sunday 09:00 to Monday 09:00 (decision record §45).
+		verify(scheduler).dispatch(PLAN, NOW.plus(java.time.Duration.ofDays(1)));
 	}
 
 	@Test

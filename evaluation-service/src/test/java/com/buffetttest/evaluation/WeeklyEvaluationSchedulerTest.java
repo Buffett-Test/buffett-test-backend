@@ -7,6 +7,7 @@ import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.Clock;
@@ -80,7 +81,7 @@ class WeeklyEvaluationSchedulerTest {
 		calls.verify(runner).prepare(BATCH, WINDOW, PLAN.priceDate(), PLAN.companyIds());
 		calls.verify(runner).startSmallBatch(BATCH, Map.of("A", "SN-A"));
 		// Company B has no snapshot; the runner reports it to Large as NOT_EVALUATED from the plan.
-		calls.verify(runner).selectAfterSmall(PLAN, submissions);
+		calls.verify(runner).selectAfterSmall(PLAN, submissions, WINDOW.publicationCutoff().toInstant());
 		calls.verify(store).hasWeeklyPlan(WINDOW);
 		calls.verify(store).claimWeeklyPlan(WINDOW, WINDOW.evaluationAt());
 		verifyNoMoreInteractions(store, runner);
@@ -97,6 +98,22 @@ class WeeklyEvaluationSchedulerTest {
 		assertEquals(Optional.of(PLAN), scheduler.claimNow(WINDOW, saturdayNight));
 		assertEquals(Optional.empty(), scheduler.claimNow(WINDOW, saturdayNight), "a claimed week is not run twice");
 		verifyNoInteractions(runner);
+	}
+
+	@Test
+	void anOperatorDispatchCollectsSmallAndLargeByItsOwnCutoff() {
+		Instant operatorCutoff = WINDOW.publicationCutoff().toInstant().plusSeconds(10 * 86400);
+		when(runner.prepare(BATCH, WINDOW, PLAN.priceDate(), PLAN.companyIds())).thenReturn(Map.of(
+				"snapshots", List.of(Map.of("companyId", "A", "snapshotId", "SN-A")), "failed", List.of()));
+		var submissions = Map.of("A", new WeeklyEvaluationRunner.SmallSubmission("JOB-A", null));
+		when(runner.startSmallBatch(BATCH, Map.of("A", "SN-A"))).thenReturn(submissions);
+		when(runner.selectAfterSmall(PLAN, submissions, operatorCutoff)).thenReturn(Optional.of(
+				new WeeklyEvaluationRunner.SelectionStart("SEL-1", "JOB-L", List.of())));
+
+		scheduler.dispatch(PLAN, operatorCutoff);
+
+		verify(runner).selectAfterSmall(PLAN, submissions, operatorCutoff);
+		verify(runner).recordSelection(PLAN, "SEL-1", operatorCutoff);
 	}
 
 	@Test
