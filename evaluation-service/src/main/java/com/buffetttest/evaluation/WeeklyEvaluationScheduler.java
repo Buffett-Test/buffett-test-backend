@@ -7,6 +7,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -58,7 +59,7 @@ class WeeklyEvaluationScheduler {
 	 * Operator run for the demo (decision record §43): screens the week if nobody staged it and claims its plan now,
 	 * before Sunday 09:00. The week has one claim either way, so the Sunday schedule then finds nothing to run.
 	 */
-	java.util.Optional<WeeklyEvaluationPlan> claimNow(WeeklyEvaluationWindow window, Instant now) {
+	Optional<WeeklyEvaluationPlan> claimNow(WeeklyEvaluationWindow window, Instant now) {
 		screenUnlessPlanned(window);
 		return store.claimWeeklyPlan(window, now.atZone(ZoneId.of(KST)).toOffsetDateTime(), true);
 	}
@@ -103,20 +104,35 @@ class WeeklyEvaluationScheduler {
 			long review = selection.get().entries().stream().filter(entry -> entry.reviewReason() != null).count();
 			log.info("Weekly evaluation {}: selection {} acknowledged as {} (entries {}, review {})",
 					batchId, selection.get().selectionId(), selection.get().jobId(), counts, review);
-			// Recorded until the cutoff plus the late-record window; a result stored after the cutoff stays internal.
-			var recorded = runner.recordSelection(plan, selection.get().selectionId(), cutoff);
-			if (recorded.isEmpty()) {
-				log.warn("Weekly evaluation {}: selection {} did not finish before the record window closed",
-						batchId, selection.get().selectionId());
-			} else {
-				log.info("Weekly evaluation {}: selection {} recorded as {} at {} ({} the publication cutoff)",
-						batchId, selection.get().selectionId(), recorded.get().status(), recorded.get().recordedAt(),
-						recorded.get().recordedAt().toInstant().isAfter(cutoff) ? "after" : "by");
+			var recorded = record(plan, selection.get(), cutoff);
+			if (recorded.isPresent()) {
+				var again = runner.reselectFailed(plan, selection.get(), recorded.get(), cutoff);
+				if (again.isPresent()) {
+					log.info("Weekly evaluation {}: failed selection {} requested again as {}",
+							batchId, selection.get().selectionId(), again.get().selectionId());
+					record(plan, again.get(), cutoff);
+				}
 			}
 		} catch (RuntimeException ex) {
 			// Claim stays recorded. A failed response can follow an accepted worker request.
 			log.error("Weekly evaluation {} stopped during dispatch ({})", batchId, ex.getClass().getSimpleName());
 		}
+	}
+
+	/** Recorded until the cutoff plus the late-record window; a result stored after the cutoff stays internal. */
+	private Optional<EvaluationBatchStore.TerminalResult> record(WeeklyEvaluationPlan plan,
+			WeeklyEvaluationRunner.SelectionStart selection, Instant cutoff) {
+		String batchId = plan.batch().batchId();
+		var recorded = runner.recordSelection(plan, selection.selectionId(), cutoff);
+		if (recorded.isEmpty()) {
+			log.warn("Weekly evaluation {}: selection {} did not finish before the record window closed",
+					batchId, selection.selectionId());
+		} else {
+			log.info("Weekly evaluation {}: selection {} recorded as {} at {} ({} the publication cutoff)",
+					batchId, selection.selectionId(), recorded.get().status(), recorded.get().recordedAt(),
+					recorded.get().recordedAt().toInstant().isAfter(cutoff) ? "after" : "by");
+		}
+		return recorded;
 	}
 
 	private static Map<String, String> snapshotsFor(WeeklyEvaluationPlan plan, List<?> prepared) {
