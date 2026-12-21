@@ -194,7 +194,7 @@ class PublicationMessageTest {
 		assertThrows(PublicationRejected.class, () -> AdminAlerts.Alert.parse(heldWithoutReason), "400, not 500");
 		Map<String, Object> noTime = example("notification-admin-alert");
 		noTime.remove("occurredAt");
-		assertThrows(PublicationRejected.class, () -> AdminAlerts.Alert.parse(noTime), "only RECOVERY_FINISHED may omit it");
+		assertThrows(PublicationRejected.class, () -> AdminAlerts.Alert.parse(noTime), "only RECOVERY_FINISHED and EVALUATION_FINISHED may omit it");
 		Map<String, Object> published = example("notification-admin-alert");
 		published.put("kind", "PUBLISHED");
 		published.put("reason", null);
@@ -243,6 +243,58 @@ class PublicationMessageTest {
 		Map<String, Object> noSunday = evaluationFailed("SMALL");
 		noSunday.remove("sunday");
 		assertThrows(PublicationRejected.class, () -> AdminAlerts.Alert.parse(noSunday, SUNDAY_NOON));
+	}
+
+	/** The body of backend #57: no occurredAt, the selection's result and whether it was a manual run. */
+	private static Map<String, Object> evaluationFinished(boolean manual, boolean publishable) {
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("kind", "EVALUATION_FINISHED");
+		body.put("batchId", "2026-W51");
+		body.put("selectionId", "SEL-2026W51-1");
+		body.put("sunday", "2026-12-20");
+		body.put("evaluated", 30);
+		body.put("total", 30);
+		body.put("batchResult", "SELECTED");
+		body.put("publishable", publishable);
+		body.put("decisionAt", "2026-12-21T09:00:00+09:00");
+		body.put("manual", manual);
+		return body;
+	}
+
+	@Test
+	void anEvaluationFinishedAlertSaysWhatComesNextForAManualAndAScheduledRun() {
+		AdminAlerts.Alert manual = AdminAlerts.Alert.parse(evaluationFinished(true, true), SUNDAY_NOON);
+		assertEquals("""
+				[관리자 알림] EVALUATION_FINISHED
+				배치: 2026-W51
+				선정 ID: SEL-2026W51-1
+				설명: 평가를 마쳤습니다: 30곳 중 30곳, 선정 SELECTED, 게시 가능
+				시각: 2026-12-20T12:00:00+09:00
+				안내: /publish 2026-12-20 로 게시하세요
+
+				""" + PublicationMessage.NOTICE, AdminAlerts.text(manual));
+
+		String scheduled = AdminAlerts.text(AdminAlerts.Alert.parse(evaluationFinished(false, true), SUNDAY_NOON));
+		assertTrue(scheduled.contains("안내: 2026-12-21 09:00에 자동 게시합니다"), scheduled);
+		assertFalse(scheduled.contains("/publish"), scheduled);
+
+		String held = AdminAlerts.text(AdminAlerts.Alert.parse(evaluationFinished(true, false), SUNDAY_NOON));
+		assertTrue(held.contains("게시 불가"), held);
+		assertTrue(held.contains("보류(HELD)로 확정됩니다. /recover 2026-12-20 로 다시 돌릴 수 있습니다"), held);
+		String heldScheduled = AdminAlerts.text(AdminAlerts.Alert.parse(evaluationFinished(false, false), SUNDAY_NOON));
+		assertTrue(heldScheduled.contains("2026-12-21 09:00 자동 결정 때 보류(HELD)로 확정됩니다"), heldScheduled);
+	}
+
+	@Test
+	void anEvaluationFinishedAlertWithoutItsFieldsIsABadRequest() {
+		for (String field : List.of("evaluated", "total", "publishable", "sunday", "decisionAt", "manual")) {
+			Map<String, Object> body = evaluationFinished(true, true);
+			body.remove(field);
+			assertThrows(PublicationRejected.class, () -> AdminAlerts.Alert.parse(body, SUNDAY_NOON), field);
+		}
+		Map<String, Object> withReason = evaluationFinished(true, true);
+		withReason.put("reason", "SMALL");
+		assertThrows(PublicationRejected.class, () -> AdminAlerts.Alert.parse(withReason, SUNDAY_NOON));
 	}
 
 	/** The body the admin recovery sends (backend #50): no occurredAt, its own fields, ALREADY_DECIDED when stopped. */

@@ -355,14 +355,16 @@ $env:B04_NOTIFICATION_URL = 'http://127.0.0.1:18083'; $env:B04_FAKE_TELEGRAM_POR
 | --- | --- |
 | `GET /admin/weekly/status?sunday=` | 배치·기업별 Small(현재 시도 상태 `COMPLETED`·`FAILED`·`PENDING`·`NOT_SUBMITTED`, 시도 수, 실패 코드)·선정 시도 목록·게시 결정·채널 게시 상태(알림 서비스 조회, 실패하면 `notificationError: "UNAVAILABLE"`)·리포트 목록. 배치가 없으면 `404 BATCH_NOT_FOUND` (`WeeklyStatus`) |
 | `POST /admin/weekly/recover?sunday=` | 게시 결정 전에만. 실패했거나 접수 확인이 없는 기업의 Small을 고정 스냅샷으로 다시 돌리고(아직 도는 작업은 먼저 기다림), 같은 배치에서 새 `selectionId`로 재선정해 기록한다. 이전 시도는 남는다. 바로 `202 {"batchId", "retrying", "waiting"}`, 끝나면 관리자 알림 `RECOVERY_FINISHED`(`selectionId`, `evaluated`/`total`, `selectionStatus` `COMPLETED`·`FAILED`·`NOT_STARTED`·`NOT_RECORDED`, `publishable`). 기다리는 사이 게시 결정이 나면 재선정하지 않고 `NOT_STARTED`와 `reason: "ALREADY_DECIDED"`로 알린다(기다린 Small 결과는 기록). 거절: `404 BATCH_NOT_FOUND`, `409 ALREADY_DECIDED`, `409 RECOVERY_RUNNING`, `409 EVALUATION_RUNNING`, `409 NOTHING_TO_RECOVER` (`WeeklyRecovery`) |
+| `POST /admin/weekly/evaluate?sunday=` | 수동 실행(결정 기록 45절). 날짜를 빼면 이번 주 일요일. 지금 선별·점유하고 백그라운드에서 Small·Large를 돌리며 결과는 지금부터 24시간 모은다. 바로 `202 {"batchId", "asOf", "priceDate", "companies"}`, 끝나면 관리자 알림 `EVALUATION_FINISHED`(실패하면 `EVALUATION_FAILED`). 거절: `400 INVALID_SUNDAY`, `409 ALREADY_CLAIMED`(이미 실행한 주), `409 NO_TARGETS`(선별 실패 또는 평가 대상 없음) (`WeeklyAdminController`, #57) |
+| `POST /admin/weekly/publish?sunday=` | 부른 시각을 마감으로 게시를 결정하고 알림 서비스에 넘긴다. 결정은 배치당 한 번이다. `200 {"batchId", "decision", "selectionId", "holdReason", "delivered", "deliveryFailed"}`. 거절: `400 INVALID_SUNDAY`, `404 BATCH_NOT_FOUND`, `409 EVALUATION_RUNNING`(그 배치의 평가나 재평가가 도는 중. 봇을 거치지 않고 불러도 끝나기 전 보류로 확정되지 않게) (`WeeklyAdminController`, #57) |
 | `POST /admin/reports/{reportId}/revoke` | 본문 `{"reason"}` 필수. `200 {"reportId", "selectionId", "revokedAt"}`. 사유 없음 `400 REASON_REQUIRED`, 없거나 이미 폐기 `404 REPORT_NOT_FOUND` |
 
 - 한 배치에는 첫 평가와 재평가 중 하나만 돈다(`BatchRuns`, 프로세스 메모리). 재시작하면 진행 중인 실행도 없으므로 메모리로 충분하다.
 - 기다리는 시간은 `evaluation.recovery-wait`(기본 `PT3H`)로 Small과 Large에 각각 적용한다.
 
-## 평가 실패 관리자 알림 (`EVALUATION_FAILED`)
+## 주간 평가 관리자 알림 (`EVALUATION_FAILED`·`EVALUATION_FINISHED`)
 
-주간 평가(`WeeklyEvaluationScheduler.dispatch`, 일요일 정기 실행과 `/admin/weekly/evaluate`)가 자체 재시도 뒤에도 끝내지 못한 것을 관리자 채팅에 알린다(`EvaluationFailureAlerts`). 관리자가 게시 결정 전에 `/recover`로 재평가를 부를 수 있게 하기 위함이다.
+주간 평가(`WeeklyEvaluationScheduler.dispatch`, 일요일 정기 실행과 `/admin/weekly/evaluate`)가 자체 재시도 뒤에도 끝내지 못한 것(`EVALUATION_FAILED`)과 끝까지 마친 것(`EVALUATION_FINISHED`, #57)을 관리자 채팅에 알린다(`WeeklyRunAlerts`). 실패는 관리자가 게시 결정 전에 `/recover`로 재평가를 부를 수 있게, 완료는 수동 실행 뒤 `/status`를 거듭 부르지 않고 `/publish`로 넘어가게 하기 위함이다.
 
 | 사유 | 때 |
 | --- | --- |
@@ -370,9 +372,11 @@ $env:B04_NOTIFICATION_URL = 'http://127.0.0.1:18083'; $env:B04_FAKE_TELEGRAM_POR
 | `LARGE` | 한 번의 자동 재선정 뒤에도 마지막 선정이 `FAILED`, 기록 기한 안에 결과가 오지 않음 |
 | 그 단계 | 실행이 예외로 멈춤 |
 
-본문은 `kind`·`batchId`·`selectionId`·`reason`·`detail`·`occurredAt`에 `sunday`와 `decisionAt`(그 실행의 게시 결정 시각)을 더한다. 전송은 백그라운드 스레드에서 하므로 실행의 기다림·재시도·기록을 늦추거나 바꾸지 않는다. 관리자 재평가(`WeeklyRecovery`)는 이 알림을 쓰지 않고 `RECOVERY_FINISHED`로 알린다.
+`EVALUATION_FINISHED`는 마지막 선정이 마감까지 `COMPLETED`로 기록됐을 때 한 번 보낸다(재선정이 통과하면 그 선정). 본문은 `batchId`·`selectionId`·`sunday`·`evaluated`(Small 완료 수)·`total`·`batchResult`·`publishable`(게시 시와 같은 선정 이력의 검산 결과)·`decisionAt`·`manual`·`occurredAt`이다. `manual`은 `/admin/weekly/evaluate`로 시작한 실행이다. Small 일부가 실패한 채 끝나면 `EVALUATION_FAILED`(`SMALL`) 다음에 `EVALUATION_FINISHED`(`publishable=false`)가 간다. 실패·미기록·마감 뒤 기록이면 보내지 않는다.
 
-- 검증: `EvaluationFailureAlertsTest` 10건(실행기·알림 클라이언트 Mockito). 경우마다 1건과 본문 전체, 모두 성공한 주·재선정이 통과한 주는 0건, 알림이 백그라운드에만 맡겨지고 실패해도 실행이 기록과 재선정까지 진행함, 재평가 쪽에는 이 알림을 부를 길이 없음.
+본문은 `kind`·`batchId`·`selectionId`·`reason`·`detail`·`occurredAt`에 `sunday`와 `decisionAt`(그 실행의 게시 결정 시각)을 더한다. 전송은 백그라운드 스레드 하나에서 요청 순서대로 하므로 실행의 기다림·재시도·기록을 늦추거나 바꾸지 않는다. 관리자 재평가(`WeeklyRecovery`)는 이 알림을 쓰지 않고 `RECOVERY_FINISHED`로 알린다.
+
+- 검증: `WeeklyRunAlertsTest` 12건(실행기·알림 클라이언트 Mockito). 경우마다 1건과 본문 전체, 완료면 `EVALUATION_FINISHED` 1건(정기·수동의 `manual`, 재선정이 통과하면 그 선정, Small 실패 뒤에는 실패 다음), 마감 뒤 기록은 0건, 알림이 백그라운드에만 맡겨지고 실패해도 실행이 기록과 재선정까지 진행함, 재평가 쪽에는 이 알림을 부를 길이 없음.
 
 ## B02 검증 진입점
 

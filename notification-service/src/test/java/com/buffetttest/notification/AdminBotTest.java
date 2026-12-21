@@ -150,6 +150,117 @@ class AdminBotTest {
 		verify(api, times(1)).recover(SUNDAY);
 	}
 
+	// --- /evaluate, /publish (backend #57) ---
+
+	@Test
+	void evaluateDefaultsToTheComingSundayAndRunsOnlyAfterConfirmation() {
+		LocalDate coming = LocalDate.parse("2026-12-27");
+		when(api.status(coming)).thenReturn(new AdminApi.Failed(404, "BATCH_NOT_FOUND"));
+
+		String asked = say("/evaluate");
+		assertTrue(asked.startsWith("[평가 실행 확인] 일요일 2026-12-27 주"), asked);
+		assertTrue(asked.contains("실제 모델"), asked);
+		assertTrue(asked.contains("/publish 2026-12-27"), asked);
+		verify(api, never()).evaluate(any());
+
+		when(api.evaluate(coming)).thenReturn(new AdminApi.Ok(Map.of("batchId", "2026-W52", "companies", 30,
+				"priceDate", "2026-12-25", "asOf", "2026-12-26T09:00+09:00")));
+		String started = say("/confirm " + code(asked));
+		assertTrue(started.startsWith("평가를 시작했습니다: 2026-W52 · 대상 30곳"), started);
+		assertTrue(started.contains("EVALUATION_FINISHED"), started);
+		verify(api, times(1)).evaluate(coming);
+	}
+
+	@Test
+	void aWeekAlreadyRunOrANonSundayGetsNoEvaluateCode() {
+		when(api.status(SUNDAY)).thenReturn(new AdminApi.Ok(undecided()));
+		assertTrue(say("/evaluate 2026-12-20").contains("이미 평가를 실행한 주"));
+		assertEquals("날짜는 2026-12-27처럼 일요일로 씁니다.", say("/evaluate 2026-12-21"));
+		assertEquals("날짜는 2026-12-27처럼 일요일로 씁니다.", say("/publish 12월20일"));
+		assertEquals("사용법: /evaluate [일요일]", say("/evaluate 2026-12-20 now"));
+		assertTrue(confirmations.codes.isEmpty());
+
+		// Claimed between the code and the confirmation: the API's code is explained.
+		when(api.status(LocalDate.parse("2026-12-27"))).thenReturn(new AdminApi.Failed(404, "BATCH_NOT_FOUND"));
+		String asked = say("/evaluate 2026-12-27");
+		when(api.evaluate(any())).thenReturn(new AdminApi.Failed(409, "ALREADY_CLAIMED"));
+		assertEquals("평가를 시작하지 못했습니다: 이미 평가를 실행한 주입니다.", say("/confirm " + code(asked)));
+	}
+
+	@Test
+	void publishShowsTheCurrentSelectionAndRunsOnlyAfterConfirmation() {
+		Map<String, Object> ready = undecided();
+		current(ready).put("publishable", true);
+		when(api.status(SUNDAY)).thenReturn(new AdminApi.Ok(ready));
+
+		String asked = say("/publish 2026-12-20");
+		assertTrue(asked.startsWith("[게시 확인] 2026-W52 (일요일 2026-12-20)\n"
+				+ "현재 선정 SEL-2026W52-2: COMPLETED · PARTIAL · SELECTED · 게시 가능 예"), asked);
+		verify(api, never()).publish(any());
+
+		when(api.publish(SUNDAY)).thenReturn(new AdminApi.Ok(decision("CANDIDATES", null)));
+		String done = say("/confirm " + code(asked));
+		assertTrue(done.startsWith("게시를 결정했습니다: 2026-W52 · CANDIDATES · SEL-2026W52-2"), done);
+		assertTrue(done.contains("PUBLISHED"), done);
+		verify(api, times(1)).publish(SUNDAY);
+	}
+
+	@Test
+	void aSelectionThatCannotBePublishedSaysItWillBeHeldForGood() {
+		when(api.status(SUNDAY)).thenReturn(new AdminApi.Ok(undecided()));
+
+		String asked = say("/publish 2026-12-20");
+		assertTrue(asked.contains("게시 가능 아니오"), asked);
+		assertTrue(asked.contains("보류(HELD)로 확정"), asked);
+		assertTrue(asked.contains("/recover 2026-12-20"), asked);
+
+		when(api.publish(SUNDAY)).thenReturn(new AdminApi.Ok(decision("HELD", "NOT_PUBLISHABLE")));
+		assertTrue(say("/confirm " + code(asked)).contains("보류로 확정돼 채널에 올리지 않습니다"));
+	}
+
+	@Test
+	void publishGetsNoCodeBeforeTheSelectionIsDoneOrAfterTheDecision() {
+		when(api.status(SUNDAY)).thenReturn(new AdminApi.Ok(contractStatus()));
+		assertTrue(say("/publish 2026-12-20").contains("이미 게시가 결정됐습니다(HELD)"));
+
+		Map<String, Object> running = undecided();
+		running.put("running", true);
+		when(api.status(SUNDAY)).thenReturn(new AdminApi.Ok(running));
+		assertTrue(say("/publish 2026-12-20").contains("평가가 아직 진행 중"));
+
+		Map<String, Object> none = undecided();
+		none.put("selections", List.of());
+		when(api.status(SUNDAY)).thenReturn(new AdminApi.Ok(none));
+		assertTrue(say("/publish 2026-12-20").contains("아직 선정이 없습니다"));
+
+		Map<String, Object> waiting = undecided();
+		current(waiting).put("status", "ACCEPTED");
+		when(api.status(SUNDAY)).thenReturn(new AdminApi.Ok(waiting));
+		assertTrue(say("/publish 2026-12-20").contains("아직 ACCEPTED입니다"));
+
+		when(api.status(SUNDAY)).thenReturn(new AdminApi.Failed(404, "BATCH_NOT_FOUND"));
+		assertEquals("상태를 읽지 못해 게시를 요청하지 않았습니다: 그 주의 배치가 없습니다.", say("/publish 2026-12-20"));
+		assertTrue(confirmations.codes.isEmpty());
+		verify(api, never()).publish(any());
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<String, Object> current(Map<String, Object> status) {
+		return ((List<Map<String, Object>>) status.get("selections")).stream()
+				.filter(row -> Boolean.TRUE.equals(row.get("current"))).findFirst().orElseThrow();
+	}
+
+	private static Map<String, Object> decision(String decision, String holdReason) {
+		Map<String, Object> body = new LinkedHashMap<>();
+		body.put("batchId", "2026-W52");
+		body.put("decision", decision);
+		body.put("selectionId", "SEL-2026W52-2");
+		body.put("holdReason", holdReason);
+		body.put("delivered", true);
+		body.put("deliveryFailed", false);
+		return body;
+	}
+
 	@Test
 	void aDecidedWeekGetsNoCode() {
 		when(api.status(SUNDAY)).thenReturn(new AdminApi.Ok(contractStatus()));

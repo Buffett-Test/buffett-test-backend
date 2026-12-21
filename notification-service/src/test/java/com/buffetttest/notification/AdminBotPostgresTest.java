@@ -81,8 +81,8 @@ class AdminBotPostgresTest {
 	}
 
 	@Test
-	void migrationsV1ToV3ApplyInOrder() {
-		assertEquals(List.of("1", "2", "3"), jdbc.sql(
+	void migrationsV1ToV4ApplyInOrder() {
+		assertEquals(List.of("1", "2", "3", "4"), jdbc.sql(
 				"SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank")
 				.query(String.class).list());
 	}
@@ -173,6 +173,22 @@ class AdminBotPostgresTest {
 				ADMIN, AT, Duration.ofMinutes(5));
 		assertEquals(new AdminConfirmations.Granted(new AdminConfirmations.Pending(AdminConfirmations.Command.RESEND,
 				"SEL-U", null, true)), codes.use(unknown, ADMIN, AT.plusMinutes(4)));
+	}
+
+	@Test
+	void theManualRunCommandsKeepTheirSundayUntilConfirmed() {
+		// V4 (backend #57): /evaluate and /publish hold a code like the other three; no other command is accepted.
+		AdminConfirmations codes = new AdminConfirmations(jdbc);
+		for (AdminConfirmations.Command command : List.of(AdminConfirmations.Command.EVALUATE,
+				AdminConfirmations.Command.PUBLISH)) {
+			var pending = new AdminConfirmations.Pending(command, "2026-12-20", null, false);
+			String code = codes.issue(pending, ADMIN, AT, Duration.ofMinutes(5));
+			assertEquals(new AdminConfirmations.Granted(pending), codes.use(code, ADMIN, AT.plusSeconds(10)));
+			assertEquals(new AdminConfirmations.Refused(AdminConfirmations.Reason.USED), codes.use(code, ADMIN, AT.plusSeconds(20)));
+		}
+		assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.sql("""
+				INSERT INTO admin_confirmation (code, command, target, requested_by, requested_at, expires_at)
+				VALUES ('ZZZZZZ', 'DELETE', '2026-12-20', 1, now(), now() + interval '5 minutes')""").update());
 	}
 
 	@Test

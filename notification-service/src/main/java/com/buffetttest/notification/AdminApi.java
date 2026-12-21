@@ -73,6 +73,18 @@ class AdminApi {
 				.body(Map.class));
 	}
 
+	/** {@code POST /admin/weekly/evaluate?sunday=}: screens and claims the week, 202 at once, the run in the background. */
+	Answer evaluate(LocalDate sunday) {
+		return call(() -> evaluation.post().uri("/admin/weekly/evaluate?sunday={sunday}", sunday).retrieve()
+				.body(Map.class));
+	}
+
+	/** {@code POST /admin/weekly/publish?sunday=}: decides the week now and hands the post over (backend #57). */
+	Answer publish(LocalDate sunday) {
+		return call(() -> evaluation.post().uri("/admin/weekly/publish?sunday={sunday}", sunday).retrieve()
+				.body(Map.class));
+	}
+
 	/** {@code POST /admin/reports/{reportId}/revoke} with the reason. */
 	Answer revoke(String reportId, String reason) {
 		return call(() -> evaluation.post().uri("/admin/reports/{reportId}/revoke", reportId)

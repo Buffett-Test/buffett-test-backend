@@ -21,7 +21,8 @@ import org.springframework.web.bind.annotation.RestController;
 /**
  * Manual weekly run for the demo and submission period (decision record §43). The Sunday and Monday schedules stay;
  * both paths share the one claim per week and the one publication decision per batch, so nothing runs twice.
- * Internal admin routes: not routed by the Gateway.
+ * Internal admin routes: not routed by the Gateway. The admin chat calls them with {@code /evaluate} and
+ * {@code /publish} (backend #57); errors are {@code {"error": code}} like the other admin routes.
  */
 @RestController
 class WeeklyAdminController {
@@ -30,17 +31,21 @@ class WeeklyAdminController {
 
 	private final WeeklyEvaluationScheduler scheduler;
 	private final WeeklyPublication publication;
+	private final BatchRuns runs;
 	private final Clock clock;
 	private final Executor background;
 
 	@Autowired
-	WeeklyAdminController(WeeklyEvaluationScheduler scheduler, WeeklyPublication publication) {
-		this(scheduler, publication, Clock.systemUTC(), task -> Thread.ofVirtual().name("manual-weekly-evaluation").start(task));
+	WeeklyAdminController(WeeklyEvaluationScheduler scheduler, WeeklyPublication publication, BatchRuns runs) {
+		this(scheduler, publication, runs, Clock.systemUTC(),
+				task -> Thread.ofVirtual().name("manual-weekly-evaluation").start(task));
 	}
 
-	WeeklyAdminController(WeeklyEvaluationScheduler scheduler, WeeklyPublication publication, Clock clock, Executor background) {
+	WeeklyAdminController(WeeklyEvaluationScheduler scheduler, WeeklyPublication publication, BatchRuns runs, Clock clock,
+			Executor background) {
 		this.scheduler = scheduler;
 		this.publication = publication;
+		this.runs = runs;
 		this.clock = clock;
 		this.background = background;
 	}
@@ -49,25 +54,37 @@ class WeeklyAdminController {
 	@PostMapping("/admin/weekly/evaluate")
 	ResponseEntity<Map<String, Object>> evaluate(
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate sunday) {
+		if (notSunday(sunday)) {
+			return AdminOperationsController.error(400, "INVALID_SUNDAY");
+		}
 		var window = window(sunday);
 		var plan = scheduler.claimNow(window, clock.instant());
 		if (plan.isEmpty()) {
-			return ResponseEntity.status(409).body(Map.of("batchId", WeeklyScreeningPlanner.batchId(window),
-					"message", "이미 실행한 주이거나 평가 대상이 없습니다"));
+			// A staged plan that cannot be claimed was run already; without one, screening found nothing to run.
+			return AdminOperationsController.error(409, scheduler.planned(window) ? "ALREADY_CLAIMED" : "NO_TARGETS");
 		}
 		// Collected for a day from now, as the schedule collects from Sunday 09:00 to Monday 09:00 (decision record §45)
 		Instant cutoff = clock.instant().plus(Duration.ofDays(1));
-		background.execute(() -> scheduler.dispatch(plan.get(), cutoff));
+		background.execute(() -> scheduler.dispatch(plan.get(), cutoff, true));
 		return ResponseEntity.accepted().body(Map.of("batchId", plan.get().batch().batchId(),
 				"asOf", window.asOf().toString(), "priceDate", plan.get().priceDate().toString(),
 				"companies", plan.get().companyIds().size()));
 	}
 
-	/** Decides and hands over the week's publication now. */
+	/**
+	 * Decides and hands over the week's publication now. Refused while the week's evaluation or a recovery runs: the
+	 * decision is made once per batch, and made now it would hold a selection that is not finished yet.
+	 */
 	@PostMapping("/admin/weekly/publish")
 	ResponseEntity<Map<String, Object>> publish(
 			@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate sunday) {
+		if (notSunday(sunday)) {
+			return AdminOperationsController.error(400, "INVALID_SUNDAY");
+		}
 		var window = window(sunday);
+		if (runs.running(WeeklyScreeningPlanner.batchId(window)).isPresent()) {
+			return AdminOperationsController.error(409, "EVALUATION_RUNNING");
+		}
 		return publication.publishNow(window, clock.instant()).map(decision -> {
 			Map<String, Object> body = new LinkedHashMap<>();
 			body.put("batchId", decision.batchId());
@@ -77,8 +94,11 @@ class WeeklyAdminController {
 			body.put("delivered", decision.deliveredAt() != null);
 			body.put("deliveryFailed", decision.deliveryFailedAt() != null);
 			return ResponseEntity.ok(body);
-		}).orElseGet(() -> ResponseEntity.status(404).body(Map.of("batchId", WeeklyScreeningPlanner.batchId(window),
-				"message", "이 주의 평가 배치가 없습니다")));
+		}).orElseGet(() -> AdminOperationsController.error(404, "BATCH_NOT_FOUND"));
+	}
+
+	private static boolean notSunday(LocalDate sunday) {
+		return sunday != null && sunday.getDayOfWeek() != DayOfWeek.SUNDAY;
 	}
 
 	/** The given Sunday, or the coming one (today if it is Sunday) in KST. */

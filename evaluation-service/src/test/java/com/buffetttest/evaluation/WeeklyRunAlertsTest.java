@@ -27,8 +27,11 @@ import org.mockito.ArgumentCaptor;
 import com.buffetttest.evaluation.EvaluationBatch.RunStatus;
 import com.buffetttest.evaluation.EvaluationBatch.SelectionEntry;
 
-/** EVALUATION_FAILED from the weekly run: once per failure the run's own retries left, in the background. */
-class EvaluationFailureAlertsTest {
+/**
+ * The weekly run's admin alerts, in the background: EVALUATION_FAILED once per failure the run's own retries left,
+ * EVALUATION_FINISHED once when the last selection was recorded COMPLETED by the cutoff (backend #57).
+ */
+class WeeklyRunAlertsTest {
 
 	private static final WeeklyEvaluationWindow WINDOW = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-20"));
 	private static final EvaluationBatch BATCH = new EvaluationBatch("2026-W51", WINDOW.asOf(), List.of());
@@ -43,7 +46,7 @@ class EvaluationFailureAlertsTest {
 	private final WeeklyEvaluationRunner runner = mock(WeeklyEvaluationRunner.class);
 	private final NotificationClient notification = mock(NotificationClient.class);
 	private final List<Runnable> background = new ArrayList<>();
-	private final EvaluationFailureAlerts alerts = new EvaluationFailureAlerts(notification,
+	private final WeeklyRunAlerts alerts = new WeeklyRunAlerts(notification,
 			Clock.fixed(NOW, ZoneOffset.UTC), background::add);
 	private final WeeklyEvaluationScheduler scheduler = new WeeklyEvaluationScheduler(store, runner,
 			mock(WeeklyScreeningPlanner.class), new BatchRuns(), alerts);
@@ -82,7 +85,11 @@ class EvaluationFailureAlertsTest {
 		scheduler.dispatch(PLAN, CUTOFF);
 
 		List<Map<String, Object>> alerts = sent();
-		assertEquals(1, alerts.size(), "a completed selection adds no LARGE alert");
+		assertEquals(List.of("EVALUATION_FAILED", "EVALUATION_FINISHED"), alerts.stream().map(alert -> alert.get("kind")).toList(),
+				"a completed selection adds no LARGE alert; the finished one follows the SMALL failure");
+		assertEquals(false, alerts.get(1).get("publishable"));
+		assertEquals(1, alerts.get(1).get("evaluated"));
+		assertEquals(3, alerts.get(1).get("total"));
 		Map<String, Object> expected = new LinkedHashMap<>();
 		expected.put("kind", "EVALUATION_FAILED");
 		expected.put("batchId", "2026-W51");
@@ -95,10 +102,58 @@ class EvaluationFailureAlertsTest {
 		assertEquals(expected, alerts.getFirst());
 	}
 
+	/** The recorded attempt of SEL-1 as the publication would read it at the cutoff. */
+	private void attempt(String selectionId, String batchResult, Boolean publishable) {
+		when(store.selectionHistory(BATCH.batchId(), CUTOFF.atOffset(ZoneOffset.UTC))).thenReturn(List.of(
+				new EvaluationBatchStore.SelectionAttempt(selectionId, "JOB-L", WINDOW.evaluationAt(), "COMPLETED",
+						WINDOW.evaluationAt(), true, true, true, "COMPLETE", batchResult, null, publishable, false, List.of())));
+	}
+
 	@Test
-	void aRunWithEveryCompanyEvaluatedAndASelectionCompletedSendsNothing() {
+	void aRunThatFinishesIsToldOnceWithTheResultAndWhetherItCanBePublished() {
 		smallRuns(Optional.of(new WeeklyEvaluationRunner.SelectionStart("SEL-1", "JOB-L", List.of(DONE))));
 		when(runner.recordSelection(PLAN, "SEL-1", CUTOFF)).thenReturn(Optional.of(terminal("COMPLETED")));
+		attempt("SEL-1", "SELECTED", true);
+
+		scheduler.dispatch(PLAN, CUTOFF);
+
+		List<Map<String, Object>> alerts = sent();
+		assertEquals(1, alerts.size());
+		Map<String, Object> expected = new LinkedHashMap<>();
+		expected.put("kind", "EVALUATION_FINISHED");
+		expected.put("batchId", "2026-W51");
+		expected.put("selectionId", "SEL-1");
+		expected.put("sunday", "2026-12-20");
+		expected.put("evaluated", 1);
+		expected.put("total", 1);
+		expected.put("batchResult", "SELECTED");
+		expected.put("publishable", true);
+		expected.put("decisionAt", "2026-12-21T09:00:00+09:00");
+		expected.put("manual", false);
+		expected.put("occurredAt", "2026-12-20T14:00:00+09:00");
+		assertEquals(expected, alerts.getFirst());
+	}
+
+	@Test
+	void aManualRunSaysSoSoTheAdminPublishesIt() {
+		smallRuns(Optional.of(new WeeklyEvaluationRunner.SelectionStart("SEL-1", "JOB-L", List.of(DONE))));
+		when(runner.recordSelection(PLAN, "SEL-1", CUTOFF)).thenReturn(Optional.of(terminal("COMPLETED")));
+		attempt("SEL-1", "NO_MATCH", false);
+
+		scheduler.dispatch(PLAN, CUTOFF, true);
+
+		List<Map<String, Object>> alerts = sent();
+		assertEquals(1, alerts.size());
+		assertEquals(true, alerts.getFirst().get("manual"));
+		assertEquals(false, alerts.getFirst().get("publishable"));
+		assertEquals("NO_MATCH", alerts.getFirst().get("batchResult"));
+	}
+
+	@Test
+	void aSelectionRecordedAfterTheCutoffIsNotAnnouncedAsFinished() {
+		smallRuns(Optional.of(new WeeklyEvaluationRunner.SelectionStart("SEL-1", "JOB-L", List.of(DONE))));
+		when(runner.recordSelection(PLAN, "SEL-1", CUTOFF)).thenReturn(Optional.of(new EvaluationBatchStore.TerminalResult(
+				"COMPLETED", Map.of("selectionId", "SEL-1"), null, CUTOFF.plusSeconds(1).atOffset(ZoneOffset.UTC))));
 
 		scheduler.dispatch(PLAN, CUTOFF);
 
@@ -147,7 +202,7 @@ class EvaluationFailureAlertsTest {
 	}
 
 	@Test
-	void aLargeRetryThatPassesSendsNothing() {
+	void aLargeRetryThatPassesIsToldAsFinishedForTheRetriedSelection() {
 		var first = new WeeklyEvaluationRunner.SelectionStart("SEL-1", "JOB-L1", List.of(DONE));
 		var second = new WeeklyEvaluationRunner.SelectionStart("SEL-2", "JOB-L2", List.of(DONE));
 		smallRuns(Optional.of(first));
@@ -157,7 +212,10 @@ class EvaluationFailureAlertsTest {
 
 		scheduler.dispatch(PLAN, CUTOFF);
 
-		assertTrue(sent().isEmpty());
+		List<Map<String, Object>> alerts = sent();
+		assertEquals(1, alerts.size(), "no failure alert for the first try that the retry replaced");
+		assertEquals("EVALUATION_FINISHED", alerts.getFirst().get("kind"));
+		assertEquals("SEL-2", alerts.getFirst().get("selectionId"));
 	}
 
 	@Test
@@ -216,7 +274,7 @@ class EvaluationFailureAlertsTest {
 		// The recovery reports with RECOVERY_FINISHED; it is built without these alerts and never dispatches a week.
 		for (var constructor : WeeklyRecovery.class.getDeclaredConstructors()) {
 			for (var type : constructor.getParameterTypes()) {
-				assertTrue(type != EvaluationFailureAlerts.class && type != WeeklyEvaluationScheduler.class,
+				assertTrue(type != WeeklyRunAlerts.class && type != WeeklyEvaluationScheduler.class,
 						constructor + " takes " + type);
 			}
 		}

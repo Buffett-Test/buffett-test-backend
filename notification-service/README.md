@@ -11,7 +11,7 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 | `POST /v1/publications` | `202 {"selectionId", "status"}`. 같은 `selectionId`에 같은 본문(JSON 값 비교)이면 새로 게시하지 않고 기존 상태를 돌려준다. 다른 본문은 `409 PUBLICATION_CONFLICT`, 형식 오류(`kind`와 후보 수·링크 불일치, 후보 4곳 이상, 근거 3개 이상, `http(s)` 아닌 링크, 한 메시지에 들어가지 않는 글 포함)는 `400 INVALID_PUBLICATION` |
 | `GET /v1/publications/{selectionId}` | `200 {"selectionId", "status", "postedAt", "attempts", "error"}`, 없으면 `404 PUBLICATION_NOT_FOUND`. 관리자 재게시가 있으면 `status`·`postedAt`·`error`는 마지막 재게시 기준이고 `resends`(횟수)가 붙는다 |
 | `POST /admin/publications/{selectionId}/resend` | 관리자 재게시(backend #50). 본문 `{"confirmedNotPosted": true}`는 `UNKNOWN`일 때만 필요하다. 텔레그램을 한 번 부르고(자동 재시도 없음) `200 {"selectionId", "resend", "status", "errorCode"}`. 원래 기록은 그대로 두고 `publication_resend`(V2)에 새 행을 남긴다. 거절: `404 PUBLICATION_NOT_FOUND`, `409 ALREADY_POSTED`, `409 CONFIRMATION_REQUIRED`, `409 PUBLICATION_IN_PROGRESS`(아직 게시 중), `503 TELEGRAM_NOT_CONFIGURED`, `400 INVALID_REQUEST` |
-| `POST /v1/admin-alerts` | `202`(본문 없음). 평가 서비스가 보내는 `PUBLICATION_HELD`·`PUBLISHED_PARTIAL`·`DELIVERY_FAILED`·`EVALUATION_FAILED`·`RECOVERY_FINISHED`만 받는다. 형식 오류는 `400 INVALID_ALERT` |
+| `POST /v1/admin-alerts` | `202`(본문 없음). 평가 서비스가 보내는 `PUBLICATION_HELD`·`PUBLISHED_PARTIAL`·`DELIVERY_FAILED`·`EVALUATION_FAILED`·`EVALUATION_FINISHED`·`RECOVERY_FINISHED`만 받는다. 형식 오류는 `400 INVALID_ALERT` |
 
 오류 본문은 `{"error": 코드}`다. 상태는 `ACCEPTED`·`POSTED`·`FAILED`(`TELEGRAM_REJECTED` 거절, `TELEGRAM_UNAVAILABLE` 재시도 소진)·`UNKNOWN`(`TELEGRAM_RESPONSE_LOST`)이다. 두 `FAILED` 코드 모두 채널에 올라가지 않은 경우다. `INVALID_ALERT`와 `TELEGRAM_UNAVAILABLE`은 2026-12-13 팀원 B가 정했고 결정 기록 30절(PR #26)에 더한다.
 
@@ -34,7 +34,7 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 
 ## 관리자 알림
 
-별도 관리자 채팅(`TELEGRAM_ADMIN_CHAT_ID`, 같은 봇)으로 보낸다. 평가 서비스가 요청한 `PUBLICATION_HELD`·`PUBLISHED_PARTIAL`(일부 기업의 평가가 빠진 채 게시, 평가한 기업 수 포함)·`DELIVERY_FAILED`·`EVALUATION_FAILED`·`RECOVERY_FINISHED`와 이 서비스가 직접 올리는 `PUBLISHED`·`TELEGRAM_FAILED`·`TELEGRAM_UNKNOWN`이다. 배치·선정 ID·사유·설명·시각(KST)과 고지 전문만 담고 리포트 링크는 넣지 않는다. 관리자가 할 일이 있으면 끝에 `안내` 줄로 명령을 붙인다. 한 번 보내고 결과는 로그에만 남긴다(봇 토큰은 로그에 남기지 않는다). 관리자 채팅이 비어 있으면 보내지 않고 경고 로그만 남긴다.
+별도 관리자 채팅(`TELEGRAM_ADMIN_CHAT_ID`, 같은 봇)으로 보낸다. 평가 서비스가 요청한 `PUBLICATION_HELD`·`PUBLISHED_PARTIAL`(일부 기업의 평가가 빠진 채 게시, 평가한 기업 수 포함)·`DELIVERY_FAILED`·`EVALUATION_FAILED`·`EVALUATION_FINISHED`·`RECOVERY_FINISHED`와 이 서비스가 직접 올리는 `PUBLISHED`·`TELEGRAM_FAILED`·`TELEGRAM_UNKNOWN`이다. 배치·선정 ID·사유·설명·시각(KST)과 고지 전문만 담고 리포트 링크는 넣지 않는다. 관리자가 할 일이 있으면 끝에 `안내` 줄로 명령을 붙인다. 한 번 보내고 결과는 로그에만 남긴다(봇 토큰은 로그에 남기지 않는다). 관리자 채팅이 비어 있으면 보내지 않고 경고 로그만 남긴다.
 
 | 종류 | 보내는 곳·때 | 내용 |
 | --- | --- | --- |
@@ -42,6 +42,7 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 | `TELEGRAM_FAILED`·`TELEGRAM_UNKNOWN` | 이 서비스. 게시·재게시가 실패하거나 결과를 모를 때 | 안내: `/resend <선정 ID>`. `UNKNOWN`은 채널에 글이 없음을 확인한 뒤에만 |
 | `EVALUATION_FAILED` | 평가 서비스의 주간 평가. 사유 `SMALL`(재시도 뒤 남은 실패·미평가, 평가를 마친 기업 없음, 스냅샷 없음)·`LARGE`(재선정 뒤에도 실패, 기록 기한 안에 결과 없음), 중간에 멈추면 그 단계 | 본문에 `sunday`·`decisionAt`(게시 결정 시각)이 필수다. 안내: 결정 전이면 `/recover <일요일>`, 지났으면 `/status`로 확인 |
 | `RECOVERY_FINISHED` | 평가 서비스의 관리자 재평가(#50)가 끝날 때 | `occurredAt` 없이 와도 받고(도착 시각을 쓴다), `selectionStatus`·`evaluated`·`total`·`publishable`로 설명을 만든다. 사유는 없거나 `ALREADY_DECIDED` |
+| `EVALUATION_FINISHED` | 평가 서비스의 주간 평가가 마지막 선정을 마감까지 `COMPLETED`로 기록할 때(#57) | "평가를 마쳤습니다: 30곳 중 30곳, 선정 SELECTED, 게시 가능". 안내: 수동 실행이면 `/publish <일요일>`, 정기 실행이면 결정 시각에 자동 게시. 게시할 수 없으면 보류(HELD)로 확정된다는 것과 `/recover <일요일>`. `occurredAt`은 없어도 받는다 |
 
 알림 전송이 실패하거나 늦어도 게시 상태·평가 기록은 바뀌지 않는다.
 
@@ -52,14 +53,16 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 | 명령 | 하는 일 |
 | --- | --- |
 | `/status [일요일]` | 평가 서비스 `GET /admin/weekly/status`. 배치·기준 시점·마감, Small 집계와 완료되지 않은 기업, 선정 시도, 게시 결정, 채널 게시 상태, 리포트 ID를 한 메시지로 보낸다. 날짜를 빼면 가장 최근 주다. KST 오늘 또는 그 이전의 가장 가까운 일요일을 보고, 그 주 배치가 아직 없으면(일요일 09:00 전) 한 주 전을 본다 |
+| `/evaluate [일요일]` | 아직 돌지 않은 주를 지금 선별·평가한다(#57). 날짜를 빼면 이번 주 일요일. 상태를 읽어 이미 실행한 주면 코드를 주지 않고, 아니면 실제 모델 비용이 든다는 요약과 확인 코드를 준다. 확인하면 `POST /admin/weekly/evaluate`, `202`면 "시작함, 끝나면 `EVALUATION_FINISHED`로 알림" |
 | `/recover [일요일]` | 상태를 읽어 다시 평가할 기업 수를 보여 주고 확인 코드를 준다. 게시가 결정된 주는 코드를 주지 않는다. 확인하면 `POST /admin/weekly/recover` |
+| `/publish [일요일]` | 선정이 끝난 주의 게시를 지금 결정한다(#57). 날짜를 빼면 이번 주 일요일. 상태를 읽어 현재 선정이 없거나 `COMPLETED`가 아니거나 평가가 도는 중(`running`)이거나 이미 결정된 주면 코드를 주지 않는다. 요약에 현재 선정 상태·`publishable`을 넣고, 게시할 수 없으면 보류(HELD)로 확정된다고 적는다. 확인하면 `POST /admin/weekly/publish` |
 | `/resend <선정 ID>` | 게시 상태를 읽는다. `FAILED`면 확인 코드를, `UNKNOWN`이면 채널에 글이 없는지 먼저 확인하라는 경고와 함께 확인 코드를 준다. `POSTED`·게시 중이면 코드를 주지 않는다. 확인하면 이 서비스의 `POST /admin/publications/{selectionId}/resend`를 HTTP로 부른다(`UNKNOWN`이었으면 `confirmedNotPosted: true`) |
 | `/revoke <리포트 ID> <사유>` | 사유와 함께 확인 코드를 준다. 확인하면 평가 서비스 `POST /admin/reports/{reportId}/revoke` |
-| `/confirm <코드>` | 위 세 명령 중 하나를 실행한다 |
+| `/confirm <코드>` | 위 다섯 명령 중 하나를 실행한다 |
 | `/help` | 명령 안내 |
 
-- **2단계 확인(V3 `admin_confirmation`)**: 되돌릴 수 없는 세 명령은 실행할 내용과 6자리 코드만 보여 준다. 코드는 요청한 관리자만, 5분 안에, 한 번 쓸 수 있다. 쓰는 순간을 SQL 한 문으로 기록하므로 같은 코드를 두 번 보내도 한 번만 실행된다. 다른 관리자의 코드, 만료된 코드, 쓴 코드, 없는 코드는 이유를 회신하고 실행하지 않는다. 코드 행은 쓴 시각 말고는 바뀌지 않고 지울 수 없다.
-- **관리자 API 호출**: 각 API를 한 번만 부르고 다시 부르지 않는다. 연결하지 못했으면 "실행되지 않았다"고, 보낸 뒤 응답을 받지 못했으면(재게시는 채널 게시와 관리자 알림을 기다리므로 60초) "결과를 알 수 없으니 `/status`로 확인하기 전에는 다시 요청하지 말라"고 회신한다. 오류 코드(`ALREADY_DECIDED`·`RECOVERY_RUNNING`·`ALREADY_POSTED`·`CONFIRMATION_REQUIRED` 등)는 한국어 설명으로 바꿔 회신한다.
+- **2단계 확인(V3 `admin_confirmation`, V4에서 `EVALUATE`·`PUBLISH` 추가)**: 되돌릴 수 없는 다섯 명령은 실행할 내용과 6자리 코드만 보여 준다. 코드는 요청한 관리자만, 5분 안에, 한 번 쓸 수 있다. 쓰는 순간을 SQL 한 문으로 기록하므로 같은 코드를 두 번 보내도 한 번만 실행된다. 다른 관리자의 코드, 만료된 코드, 쓴 코드, 없는 코드는 이유를 회신하고 실행하지 않는다. 코드 행은 쓴 시각 말고는 바뀌지 않고 지울 수 없다.
+- **관리자 API 호출**: 각 API를 한 번만 부르고 다시 부르지 않는다. 연결하지 못했으면 "실행되지 않았다"고, 보낸 뒤 응답을 받지 못했으면(재게시는 채널 게시와 관리자 알림을 기다리므로 60초) "결과를 알 수 없으니 `/status`로 확인하기 전에는 다시 요청하지 말라"고 회신한다. 오류 코드(`ALREADY_DECIDED`·`RECOVERY_RUNNING`·`ALREADY_CLAIMED`·`NO_TARGETS`·`ALREADY_POSTED`·`CONFIRMATION_REQUIRED` 등)는 한국어 설명으로 바꿔 회신한다.
 - **회신**: 평문 한 건, 4096자 이내(넘으면 줄 끝에서 자르고 "… (길어서 생략)"). 선정 ID·리포트 ID는 넣지만 리포트 링크와 토큰은 넣지 않는다. 명령이 아닌 글에는 회신하지 않는다.
 
 | 설정 | 환경 변수 | 기본값 |
@@ -106,6 +109,13 @@ Backend 루트에서 `.\gradlew.bat :notification-service:test :notification-ser
 - `PublicationControllerTest` 1건 추가(총 6건): 재평가 본문 그대로의 `RECOVERY_FINISHED`가 `202`.
 - `PublicationServicePostgresTest` 2건 추가·3건 보강(총 19건): 첫 게시 뒤 `PUBLISHED` 1회(링크 없음, 반복 요청에도 1회), 정상 0개의 `PUBLISHED`, 실패 알림의 `/resend` 안내, 재게시 성공의 `PUBLISHED`(회차 표시)와 다시 거절된 재게시 뒤에도 1회, 관리자 채팅이 실패해도 게시는 `POSTED` 그대로.
 - 실행: 일회용 PostgreSQL 19로 두 모듈 `test`·`bootJar --rerun-tasks` 종료 코드 0. 알림 서비스 92건 통과(실패 0, 스킵 0), 평가 서비스 216건 통과(실패 0, 스킵 5: `*LiveTest`).
+
+### 검증: 수동 실행 명령과 평가 완료 알림 (backend #57, 2026-12-21, 기준 ccec2a4 + 작업 트리)
+
+- `AdminBotTest` 5건 추가(총 17건): `/evaluate`는 날짜를 빼면 이번 주 일요일, 코드만 주고 확인 뒤 API 1회와 시작 회신, 이미 실행한 주·일요일 아닌 날짜는 코드 없음, 확인 사이에 점유되면 `ALREADY_CLAIMED` 설명. `/publish`는 현재 선정 상태·`publishable` 요약과 확인 뒤 API 1회, 게시할 수 없으면 보류 확정 경고와 `/recover` 안내, 이미 결정·평가 중·선정 없음·미완료·배치 없음은 코드 없고 API 0회.
+- `PublicationMessageTest` 2건 추가(총 13건): `EVALUATION_FINISHED` 문구와 안내(수동·정기, 게시 가능·불가), 필수 필드 없음·사유 있음은 `400`.
+- `AdminBotPostgresTest` 1건 추가·1건 보강: V1–V4 순서 적용, `EVALUATE`·`PUBLISH` 코드의 1회 사용, 그 밖의 명령은 제약 위반.
+- 실행: 일회용 PostgreSQL 19로 두 모듈 `test`·`bootJar --rerun-tasks` 종료 코드 0. 알림 서비스 101건 통과(실패 0, 스킵 0), 평가 서비스 221건 통과(실패 0, 스킵 5: `*LiveTest`). 실제 텔레그램·실 모델은 부르지 않았다.
 
 ### 남은 점
 
