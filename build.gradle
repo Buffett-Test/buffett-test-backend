@@ -37,5 +37,7 @@ configure(subprojects.findAll { it.name.endsWith('-service') }) {
 		implementation 'org.springframework.boot:spring-boot-starter-flyway'
 		implementation 'org.flywaydb:flyway-database-postgresql'
 		runtimeOnly 'org.postgresql:postgresql'
+		// API 문서: /swagger-ui.html, /v3/api-docs. 게이트웨이에 연결하지 않아 내부에서만 열린다
+		implementation 'org.springdoc:springdoc-openapi-starter-webmvc-ui:3.3.0'
 	}
 }
