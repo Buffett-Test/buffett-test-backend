@@ -1,0 +1,126 @@
+package com.buffetttest.notification;
+
+import java.io.IOException;
+import java.net.ConnectException;
+import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
+import java.time.Duration;
+import java.time.LocalDate;
+import java.util.Map;
+import java.util.function.Supplier;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
+
+/**
+ * The admin APIs the admin chat calls (backend #50), over HTTP: week status, recovery and report revocation on the
+ * evaluation service, and resend on this service through its own HTTP route, so every command crosses one boundary.
+ * Each call is made once; nothing here retries.
+ */
+@Component
+class AdminApi {
+
+	/** The answer to one call. */
+	sealed interface Answer permits Ok, Failed, NotSent, NoAnswer {}
+
+	/** 2xx with its JSON body. */
+	record Ok(Map<String, Object> body) implements Answer {}
+
+	/** 4xx or 5xx with the {@code {"error": code}} body (code null when unreadable). */
+	record Failed(int status, String error) implements Answer {}
+
+	/** The connection failed before the request was sent: nothing happened. */
+	record NotSent() implements Answer {}
+
+	/** Sent, but the answer never came (timeout, cut connection): it may have run. */
+	record NoAnswer() implements Answer {}
+
+	private final RestClient evaluation;
+	private final RestClient notification;
+
+	@Autowired
+	AdminApi(@Value("${evaluation.url}") String evaluationUrl,
+			@Value("${telegram.admin-bot.notification-url}") String notificationUrl) {
+		// Resend calls Telegram once and waits up to its 15 s timeout, so the read timeout is well above that.
+		this(evaluationUrl, notificationUrl, Duration.ofSeconds(40));
+	}
+
+	AdminApi(String evaluationUrl, String notificationUrl, Duration readTimeout) {
+		HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+				.connectTimeout(Duration.ofSeconds(3)).build();
+		JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(http);
+		factory.setReadTimeout(readTimeout);
+		this.evaluation = RestClient.builder().baseUrl(evaluationUrl).requestFactory(factory).build();
+		this.notification = RestClient.builder().baseUrl(notificationUrl).requestFactory(factory).build();
+	}
+
+	/** {@code GET /admin/weekly/status?sunday=}. */
+	Answer status(LocalDate sunday) {
+		return call(() -> evaluation.get().uri("/admin/weekly/status?sunday={sunday}", sunday).retrieve()
+				.body(Map.class));
+	}
+
+	/** {@code POST /admin/weekly/recover?sunday=}: 202 at once, the run goes on in the background. */
+	Answer recover(LocalDate sunday) {
+		return call(() -> evaluation.post().uri("/admin/weekly/recover?sunday={sunday}", sunday).retrieve()
+				.body(Map.class));
+	}
+
+	/** {@code POST /admin/reports/{reportId}/revoke} with the reason. */
+	Answer revoke(String reportId, String reason) {
+		return call(() -> evaluation.post().uri("/admin/reports/{reportId}/revoke", reportId)
+				.body(Map.of("reason", reason)).retrieve().body(Map.class));
+	}
+
+	/** {@code GET /v1/publications/{selectionId}}: the post as it stands, for the resend summary. */
+	Answer publication(String selectionId) {
+		return call(() -> notification.get().uri("/v1/publications/{selectionId}", selectionId).retrieve()
+				.body(Map.class));
+	}
+
+	/** {@code POST /admin/publications/{selectionId}/resend}: one Telegram call, answered when it is judged. */
+	Answer resend(String selectionId, boolean confirmedNotPosted) {
+		return call(() -> notification.post().uri("/admin/publications/{selectionId}/resend", selectionId)
+				.body(confirmedNotPosted ? Map.of("confirmedNotPosted", true) : Map.of()).retrieve().body(Map.class));
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Answer call(Supplier<Map> request) {
+		try {
+			Map<String, Object> body = request.get();
+			return new Ok(body == null ? Map.of() : body);
+		} catch (RestClientResponseException ex) {
+			String error = null;
+			try {
+				Map<?, ?> body = ex.getResponseBodyAs(Map.class);
+				error = body != null && body.get("error") instanceof String code ? code : null;
+			} catch (RuntimeException unreadable) {
+				// No readable error body: the status alone is reported.
+			}
+			return new Failed(ex.getStatusCode().value(), error);
+		} catch (ResourceAccessException ex) {
+			return notSent(ex) ? new NotSent() : new NoAnswer();
+		} catch (RestClientException ex) {
+			return new NoAnswer();
+		}
+	}
+
+	private static boolean notSent(ResourceAccessException ex) {
+		for (Throwable cause = ex.getCause(); cause != null; cause = cause.getCause()) {
+			if (cause instanceof ConnectException || cause instanceof HttpConnectTimeoutException) {
+				return true;
+			}
+			if (cause instanceof IOException && !(cause instanceof java.net.http.HttpTimeoutException)
+					&& cause.getMessage() != null && cause.getMessage().contains("Connection refused")) {
+				return true;
+			}
+		}
+		return false;
+	}
+}

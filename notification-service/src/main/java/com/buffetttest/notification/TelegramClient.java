@@ -9,7 +9,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -87,6 +91,70 @@ class TelegramClient {
 			return new Lost("interrupted");
 		}
 		return judge(response.statusCode(), response.body());
+	}
+
+	/** The result of one {@code getUpdates} long poll. Reading has no side effect, so every failure may be retried. */
+	sealed interface Polled permits Updates, Conflict, Refused, RetryPoll {}
+
+	/** {@code 200 ok:true}: the updates, oldest first (possibly none). */
+	record Updates(List<JsonNode> updates) implements Polled {}
+
+	/** {@code 409}: another getUpdates (or a webhook) is active for this bot. */
+	record Conflict() implements Polled {}
+
+	/** Other {@code 4xx}: the token or the request is wrong; polling again will not help soon. */
+	record Refused(int httpStatus) implements Polled {}
+
+	/** {@code 429}, {@code 5xx}, an unreadable answer, a timeout or a cut connection. */
+	record RetryPoll(Duration after, String reason) implements Polled {}
+
+	/**
+	 * Long-polls the admin bot's updates after {@code offset} (all pending ones when empty), waiting up to
+	 * {@code wait} on Telegram's side. Only {@code message} updates are asked for. Confirms every update before
+	 * {@code offset} to Telegram.
+	 */
+	Polled getUpdates(OptionalLong offset, Duration wait) {
+		if (!configured()) {
+			throw new IllegalStateException("Telegram bot token is not configured");
+		}
+		Map<String, Object> body = new LinkedHashMap<>();
+		offset.ifPresent(value -> body.put("offset", value));
+		body.put("timeout", wait.toSeconds());
+		body.put("allowed_updates", List.of("message"));
+		HttpRequest request = HttpRequest.newBuilder(URI.create(apiUrl + "/bot" + token + "/getUpdates"))
+				.timeout(wait.plus(timeout)).header("Content-Type", "application/json")
+				.POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body), StandardCharsets.UTF_8)).build();
+		HttpResponse<String> response;
+		try {
+			response = http.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		} catch (IOException ex) {
+			return new RetryPoll(Duration.ZERO, ex.getClass().getSimpleName());
+		} catch (InterruptedException ex) {
+			Thread.currentThread().interrupt();
+			return new RetryPoll(Duration.ZERO, "interrupted");
+		}
+		int status = response.statusCode();
+		JsonNode answer = read(response.body());
+		if (status == 200) {
+			JsonNode result = answer == null || !answer.path("ok").asBoolean(false) ? null : answer.get("result");
+			if (result == null || !result.isArray()) {
+				return new RetryPoll(Duration.ZERO, "unreadable answer");
+			}
+			List<JsonNode> updates = new ArrayList<>();
+			result.forEach(updates::add);
+			return new Updates(List.copyOf(updates));
+		}
+		if (status == 409) {
+			return new Conflict();
+		}
+		if (status == 429) {
+			long seconds = answer == null ? 0 : answer.path("parameters").path("retry_after").asLong(0);
+			return new RetryPoll(Duration.ofSeconds(Math.max(0, seconds)), "HTTP 429");
+		}
+		if (status >= 400 && status < 500) {
+			return new Refused(status);
+		}
+		return new RetryPoll(Duration.ZERO, "HTTP " + status);
 	}
 
 	private static Result judge(int status, String body) {

@@ -17,3 +17,19 @@ telegram:
   channel-id: ${TELEGRAM_CHANNEL_ID:}
   # Separate admin chat for held, undelivered, failed and unknown publications (decision record §30).
   admin-chat-id: ${TELEGRAM_ADMIN_CHAT_ID:}
+  # Admin-chat commands (backend #50): only these Telegram user IDs (comma-separated) may give them.
+  admin-user-ids: ${TELEGRAM_ADMIN_USER_IDS:}
+  admin-bot:
+    # getUpdates long polling. Off by default: only one process may poll a bot, so it is turned on on the home server only.
+    polling-enabled: ${TELEGRAM_ADMIN_POLLING:false}
+    wait: PT50S
+    # A command older than this (left while polling was off) is not run.
+    stale-after: PT5M
+    # /recover, /resend and /revoke run only on /confirm <code> within this time.
+    confirm-ttl: PT5M
+    # The bot calls the resend API of this service over HTTP, like the evaluation service's admin APIs.
+    notification-url: ${ADMIN_NOTIFICATION_URL:http://localhost:${server.port}}
+
+# Admin APIs of the evaluation service (backend #50), internal only.
+evaluation:
+  url: ${EVALUATION_URL:http://localhost:8082}
