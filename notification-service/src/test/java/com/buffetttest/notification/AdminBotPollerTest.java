@@ -87,6 +87,25 @@ class AdminBotPollerTest {
 	}
 
 	@Test
+	void withoutAListEveryMemberOfTheAdminChatMayGiveACommandButNoBotAndNoOtherChat() {
+		AdminBotPoller poller = poller(true, "", handled::add);
+		assertTrue(poller.prepare());
+		JsonNode bot = update(23, CHAT, 444L, "/status", NOW);
+		((tools.jackson.databind.node.ObjectNode) bot.path("message").path("from")).put("is_bot", true);
+		deliver(update(20, CHAT, ADMIN, "/status", NOW), update(21, CHAT, 333L, "/help", NOW),
+				update(22, 333L, 333L, "/status", NOW), // a private chat with the bot
+				update(24, -100999L, 333L, "/status", NOW), bot);
+
+		poller.pollOnce();
+
+		assertEquals(List.of(new AdminCommands.Message(20, CHAT, ADMIN, "/status", NOW),
+				new AdminCommands.Message(21, CHAT, 333L, "/help", NOW)), handled);
+		assertEquals(Map.of(20L, AdminBotUpdates.Outcome.ACCEPTED, 21L, AdminBotUpdates.Outcome.ACCEPTED,
+				22L, AdminBotUpdates.Outcome.IGNORED, 23L, AdminBotUpdates.Outcome.IGNORED,
+				24L, AdminBotUpdates.Outcome.IGNORED), store.taken);
+	}
+
+	@Test
 	void otherChatsUsersBotsAndNonTextUpdatesAreIgnoredWithoutAnAnswer() {
 		AdminBotPoller poller = ready();
 		JsonNode bot = update(15, CHAT, ADMIN, "/status", NOW);
@@ -205,7 +224,6 @@ class AdminBotPollerTest {
 	@Test
 	void pollingIsOffByDefaultAndStaysOffWithAMissingOrBrokenSetting() {
 		assertFalse(poller(false, String.valueOf(ADMIN), handled::add).prepare());
-		assertFalse(poller(true, "", handled::add).prepare());
 		assertFalse(poller(true, "111,abc", handled::add).prepare());
 		assertFalse(poller(true, String.valueOf(ADMIN), null).prepare());
 		when(telegram.configured()).thenReturn(false);
