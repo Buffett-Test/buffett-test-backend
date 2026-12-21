@@ -358,6 +358,11 @@ class WeeklyEvaluationRunner {
 		return entries;
 	}
 
+	/** Reads the jobs until each has finished or the deadline passed; the finished ones by key (admin recovery). */
+	Map<String, Map<String, Object>> awaitJobs(Map<String, String> jobs, Instant deadline) {
+		return pollUntilFinished(jobs, deadline);
+	}
+
 	private Map<String, Map<String, Object>> pollUntilFinished(Map<String, String> jobs, Instant deadline) {
 		Map<String, String> pending = new LinkedHashMap<>(jobs);
 		Map<String, Map<String, Object>> finished = new LinkedHashMap<>();

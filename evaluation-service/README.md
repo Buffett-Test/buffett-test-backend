@@ -347,6 +347,19 @@ $env:B04_NOTIFICATION_URL = 'http://127.0.0.1:18083'; $env:B04_FAKE_TELEGRAM_POR
 - 실제 텔레그램 채널·관리자 채팅 발송과 홈 서버 연결은 M1에서 확인한다(봇·채널·관리자 채팅 준비와 홈 서버 `.env` 설정은 팀원 A에게 요청 예정).
 - `FAILED`·`UNKNOWN`의 재게시 경로와 보류된 주의 관리자 재선정은 B07에서 정한다.
 
+## 관리자 API (backend #50)
+
+텔레그램 관리자 채팅의 명령이 부르는 내부 경로다. Gateway는 라우팅하지 않는다(결정 기록 44절). 오류는 `{"error": 코드}`이고, 어떤 응답에도 리포트 링크와 토큰을 넣지 않는다. `sunday`를 빼면 이번 주 일요일(KST)이고, 일요일이 아니면 `400 INVALID_SUNDAY`다.
+
+| 요청 | 응답 |
+| --- | --- |
+| `GET /admin/weekly/status?sunday=` | 배치·기업별 Small(현재 시도 상태 `COMPLETED`·`FAILED`·`PENDING`·`NOT_SUBMITTED`, 시도 수, 실패 코드)·선정 시도 목록·게시 결정·채널 게시 상태(알림 서비스 조회, 실패하면 `notificationError: "UNAVAILABLE"`)·리포트 목록. 배치가 없으면 `404 BATCH_NOT_FOUND` (`WeeklyStatus`) |
+| `POST /admin/weekly/recover?sunday=` | 게시 결정 전에만. 실패했거나 접수 확인이 없는 기업의 Small을 고정 스냅샷으로 다시 돌리고(아직 도는 작업은 먼저 기다림), 같은 배치에서 새 `selectionId`로 재선정해 기록한다. 이전 시도는 남는다. 바로 `202 {"batchId", "retrying", "waiting"}`, 끝나면 관리자 알림 `RECOVERY_FINISHED`(`selectionId`, `evaluated`/`total`, `selectionStatus` `COMPLETED`·`FAILED`·`NOT_STARTED`·`NOT_RECORDED`, `publishable`). 기다리는 사이 게시 결정이 나면 재선정하지 않고 `NOT_STARTED`와 `reason: "ALREADY_DECIDED"`로 알린다(기다린 Small 결과는 기록). 거절: `404 BATCH_NOT_FOUND`, `409 ALREADY_DECIDED`, `409 RECOVERY_RUNNING`, `409 EVALUATION_RUNNING`, `409 NOTHING_TO_RECOVER` (`WeeklyRecovery`) |
+| `POST /admin/reports/{reportId}/revoke` | 본문 `{"reason"}` 필수. `200 {"reportId", "selectionId", "revokedAt"}`. 사유 없음 `400 REASON_REQUIRED`, 없거나 이미 폐기 `404 REPORT_NOT_FOUND` |
+
+- 한 배치에는 첫 평가와 재평가 중 하나만 돈다(`BatchRuns`, 프로세스 메모리). 재시작하면 진행 중인 실행도 없으므로 메모리로 충분하다.
+- 기다리는 시간은 `evaluation.recovery-wait`(기본 `PT3H`)로 Small과 Large에 각각 적용한다.
+
 ## B02 검증 진입점
 
 Backend 루트에서 `.\gradlew.bat :evaluation-service:test :evaluation-service:bootJar`를 사용한다. 루프백 계약 테스트와 배치 조정 테스트는 기본 실행에 포함된다. PostgreSQL 이력 테스트는 별도로 준비한 테스트 전용 `buffett_b02_test`에서만 실행한다. `B02_TEST_JDBC_URL`은 5432보다 큰 포트를 사용하는 `127.0.0.1`의 PostgreSQL URL, `B02_TEST_JDBC_USER`와 `B02_TEST_JDBC_PASSWORD`는 해당 DB에만 접근하는 테스트 자격 증명이다. 실행할 때마다 생성한 스키마에서 Flyway를 적용하고, 테스트를 마치면 그 스키마를 정리한다. 환경 변수가 없으면 이 테스트는 건너뛴다.
