@@ -295,6 +295,20 @@ class EvaluationBatchStore {
 				.orElseThrow(() -> new IllegalStateException("The batch has no weekly plan"));
 	}
 
+	/** The registered batch with its trading day and the time its weekly plan was claimed (null before the claim). */
+	Optional<WeeklyBatch> weeklyBatch(String batchId) {
+		return jdbc.sql("""
+				SELECT batch.as_of, batch.price_date, batch.conditions, plan.claimed_at
+				FROM evaluation_batch batch JOIN evaluation_weekly_plan plan ON plan.batch_id = batch.batch_id
+				WHERE batch.batch_id = :batch
+				""").param("batch", batchId)
+				.query((rs, row) -> new WeeklyBatch(new EvaluationBatch(batchId,
+						rs.getObject("as_of", OffsetDateTime.class).withOffsetSameInstant(java.time.ZoneOffset.ofHours(9)),
+						json.readValue(rs.getString("conditions"), new TypeReference<List<EvaluationBatch.Condition>>() {})),
+						rs.getObject("price_date", LocalDate.class), rs.getObject("claimed_at", OffsetDateTime.class)))
+				.optional();
+	}
+
 	/** Current Small attempt per company of the batch. */
 	Map<String, SmallTarget> smallTargets(String batchId) {
 		Map<String, SmallTarget> targets = new LinkedHashMap<>();
@@ -531,6 +545,8 @@ class EvaluationBatchStore {
 	}
 
 	record SmallTarget(String snapshotId, String evaluationId, String jobId) {}
+
+	record WeeklyBatch(EvaluationBatch batch, LocalDate priceDate, OffsetDateTime claimedAt) {}
 
 	/** COMPLETED with its result, or FAILED with its error, at the time the service stored it. */
 	record TerminalResult(String status, Map<String, Object> result, Map<String, Object> error, OffsetDateTime recordedAt) {

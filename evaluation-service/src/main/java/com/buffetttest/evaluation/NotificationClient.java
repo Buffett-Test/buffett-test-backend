@@ -71,6 +71,24 @@ class NotificationClient {
 		}
 	}
 
+	/**
+	 * The channel post as the notification service reports it, for the admin status (backend #50). Empty when it has no
+	 * publication with this selectionId; an exception when it cannot be read.
+	 */
+	@SuppressWarnings("unchecked")
+	java.util.Optional<Map<String, Object>> publicationStatus(String selectionId) {
+		try {
+			return java.util.Optional.ofNullable(notification.get().uri("/v1/publications/{selectionId}", selectionId)
+					.retrieve().body(Map.class));
+		} catch (RestClientResponseException ex) {
+			Map<?, ?> body = ex.getStatusCode().value() == 404 ? readError(ex) : null;
+			if (body != null && "PUBLICATION_NOT_FOUND".equals(body.get("error"))) {
+				return java.util.Optional.empty();
+			}
+			throw ex;
+		}
+	}
+
 	/** Sent once; the result is only logged (decision record §30). */
 	void alert(Map<String, Object> alert) {
 		try {

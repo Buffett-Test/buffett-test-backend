@@ -44,8 +44,18 @@ class PublicationService {
 	/** Answer of {@code POST /v1/publications}. */
 	record Accepted(String selectionId, String status) {}
 
-	/** Answer of {@code GET /v1/publications/{selectionId}}. */
-	record Status(String selectionId, String status, String postedAt, int attempts, Error error) {}
+	/**
+	 * Answer of {@code GET /v1/publications/{selectionId}}. After an admin resend (backend #50) the status, post time
+	 * and error are the latest resend's and {@code resends} counts them; without one it is left out.
+	 */
+	record Status(String selectionId, String status, String postedAt, int attempts, Error error,
+			@com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+			int resends) {
+
+		Status(String selectionId, String status, String postedAt, int attempts, Error error) {
+			this(selectionId, status, postedAt, attempts, error, 0);
+		}
+	}
 
 	record Error(String code, String message) {}
 
@@ -82,10 +92,17 @@ class PublicationService {
 	}
 
 	Optional<Status> status(String selectionId) {
-		return store.find(selectionId).map(row -> new Status(row.selectionId(), row.status(),
-				row.postedAt() == null ? null
-						: row.postedAt().atZoneSameInstant(KST).toOffsetDateTime().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-				row.attempts(), row.errorCode() == null ? null : new Error(row.errorCode(), ERROR_MESSAGES.get(row.errorCode()))));
+		return store.find(selectionId).map(row -> {
+			var resend = store.latestResend(selectionId);
+			String status = resend.map(PublicationStore.Resend::status).orElse(row.status());
+			OffsetDateTime postedAt = resend.isPresent() ? resend.get().postedAt() : row.postedAt();
+			String errorCode = resend.isPresent() ? resend.get().errorCode() : row.errorCode();
+			return new Status(row.selectionId(), "SENDING".equals(status) ? "ACCEPTED" : status,
+					postedAt == null ? null
+							: postedAt.atZoneSameInstant(KST).toOffsetDateTime().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
+					row.attempts(), errorCode == null ? null : new Error(errorCode, ERROR_MESSAGES.get(errorCode)),
+					resend.map(PublicationStore.Resend::count).orElse(0));
+		});
 	}
 
 	/**
@@ -145,6 +162,10 @@ class PublicationService {
 		}
 		for (String selectionId : store.markInterruptedUnknown(now())) {
 			log.error("Publication {} was being sent when the service stopped; marked UNKNOWN", selectionId);
+			alerts.publicationEnded(selectionId, "UNKNOWN", "TELEGRAM_RESPONSE_LOST");
+		}
+		for (String selectionId : store.markInterruptedResendsUnknown(now())) {
+			log.error("A resend of {} was being sent when the service stopped; marked UNKNOWN", selectionId);
 			alerts.publicationEnded(selectionId, "UNKNOWN", "TELEGRAM_RESPONSE_LOST");
 		}
 		recovered = true;

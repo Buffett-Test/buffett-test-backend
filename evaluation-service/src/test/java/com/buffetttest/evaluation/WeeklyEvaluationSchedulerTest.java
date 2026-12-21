@@ -3,6 +3,7 @@ package com.buffetttest.evaluation;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -200,5 +201,25 @@ class WeeklyEvaluationSchedulerTest {
 		EvaluationBatch wrongCutoff = new EvaluationBatch("2026-W51", WINDOW.asOf().plusDays(1), List.of());
 		assertThrows(IllegalArgumentException.class,
 				() -> new WeeklyEvaluationPlan(wrongCutoff, WINDOW, PLAN.priceDate(), List.of("A")));
+	}
+
+	@Test
+	void aBatchIsMarkedRunningWhileItIsDispatchedSoARecoveryWaitsAndADoubleDispatchIsSkipped() {
+		var runs = new BatchRuns();
+		var marked = new java.util.concurrent.atomic.AtomicReference<Optional<BatchRuns.Kind>>();
+		when(runner.prepare(any(), any(), any(), any())).thenAnswer(call -> {
+			marked.set(runs.running("2026-W51"));
+			return Map.of("snapshots", List.of());
+		});
+		var shared = new WeeklyEvaluationScheduler(store, runner, planner, runs);
+
+		runs.start("2026-W51", BatchRuns.Kind.RECOVERY);
+		shared.dispatch(PLAN, SUNDAY_NINE_KST);
+		verify(runner, never()).prepare(any(), any(), any(), any());
+		runs.finish("2026-W51");
+
+		shared.dispatch(PLAN, SUNDAY_NINE_KST);
+		assertEquals(Optional.of(BatchRuns.Kind.EVALUATION), marked.get());
+		assertEquals(Optional.empty(), runs.running("2026-W51"), "finished when the dispatch returns");
 	}
 }

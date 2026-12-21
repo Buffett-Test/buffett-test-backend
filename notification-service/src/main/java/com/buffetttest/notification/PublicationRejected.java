@@ -28,6 +28,22 @@ final class PublicationRejected extends RuntimeException {
 		return new PublicationRejected("PUBLICATION_CONFLICT", 409, null);
 	}
 
+	static PublicationRejected alreadyPosted() {
+		return new PublicationRejected("ALREADY_POSTED", 409, null);
+	}
+
+	static PublicationRejected confirmationRequired() {
+		return new PublicationRejected("CONFIRMATION_REQUIRED", 409, null);
+	}
+
+	static PublicationRejected inProgress() {
+		return new PublicationRejected("PUBLICATION_IN_PROGRESS", 409, null);
+	}
+
+	static PublicationRejected telegramNotConfigured() {
+		return new PublicationRejected("TELEGRAM_NOT_CONFIGURED", 503, null);
+	}
+
 	String code() {
 		return code;
 	}

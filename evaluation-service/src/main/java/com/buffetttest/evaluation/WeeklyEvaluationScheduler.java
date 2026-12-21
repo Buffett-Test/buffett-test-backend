@@ -25,11 +25,25 @@ class WeeklyEvaluationScheduler {
 	private final EvaluationBatchStore store;
 	private final WeeklyEvaluationRunner runner;
 	private final WeeklyScreeningPlanner planner;
+	private final BatchRuns runs;
 
 	WeeklyEvaluationScheduler(EvaluationBatchStore store, WeeklyEvaluationRunner runner, WeeklyScreeningPlanner planner) {
+		this(store, runner, planner, new BatchRuns());
+	}
+
+	/** The shared {@link BatchRuns} when the context has one (a recovery checks it), else this scheduler's own. */
+	@org.springframework.beans.factory.annotation.Autowired
+	WeeklyEvaluationScheduler(EvaluationBatchStore store, WeeklyEvaluationRunner runner, WeeklyScreeningPlanner planner,
+			org.springframework.beans.factory.ObjectProvider<BatchRuns> runs) {
+		this(store, runner, planner, runs.getIfAvailable(BatchRuns::new));
+	}
+
+	WeeklyEvaluationScheduler(EvaluationBatchStore store, WeeklyEvaluationRunner runner, WeeklyScreeningPlanner planner,
+			BatchRuns runs) {
 		this.store = store;
 		this.runner = runner;
 		this.planner = planner;
+		this.runs = runs;
 	}
 
 	@Scheduled(cron = "0 0 9 * * SUN", zone = KST)
@@ -83,6 +97,11 @@ class WeeklyEvaluationScheduler {
 	/** Runs the claimed plan, collecting Small and Large results by the given cutoff (decision record §45). */
 	void dispatch(WeeklyEvaluationPlan plan, Instant cutoff) {
 		String batchId = plan.batch().batchId();
+		// Marked as running so an admin recovery of the same batch waits for it (backend #50).
+		if (runs.start(batchId, BatchRuns.Kind.EVALUATION).isPresent()) {
+			log.warn("Weekly evaluation {} is already running here; not dispatched again", batchId);
+			return;
+		}
 		try {
 			Map<String, Object> prepared = runner.prepare(plan.batch(), plan.window(), plan.priceDate(), plan.companyIds());
 			Map<String, String> snapshots = snapshotsFor(plan, (List<?>) prepared.get("snapshots"));
@@ -116,6 +135,8 @@ class WeeklyEvaluationScheduler {
 		} catch (RuntimeException ex) {
 			// Claim stays recorded. A failed response can follow an accepted worker request.
 			log.error("Weekly evaluation {} stopped during dispatch ({})", batchId, ex.getClass().getSimpleName());
+		} finally {
+			runs.finish(batchId);
 		}
 	}
 

@@ -9,7 +9,8 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 | 요청 | 응답 |
 | --- | --- |
 | `POST /v1/publications` | `202 {"selectionId", "status"}`. 같은 `selectionId`에 같은 본문(JSON 값 비교)이면 새로 게시하지 않고 기존 상태를 돌려준다. 다른 본문은 `409 PUBLICATION_CONFLICT`, 형식 오류(`kind`와 후보 수·링크 불일치, 후보 4곳 이상, 근거 3개 이상, `http(s)` 아닌 링크, 한 메시지에 들어가지 않는 글 포함)는 `400 INVALID_PUBLICATION` |
-| `GET /v1/publications/{selectionId}` | `200 {"selectionId", "status", "postedAt", "attempts", "error"}`, 없으면 `404 PUBLICATION_NOT_FOUND` |
+| `GET /v1/publications/{selectionId}` | `200 {"selectionId", "status", "postedAt", "attempts", "error"}`, 없으면 `404 PUBLICATION_NOT_FOUND`. 관리자 재게시가 있으면 `status`·`postedAt`·`error`는 마지막 재게시 기준이고 `resends`(횟수)가 붙는다 |
+| `POST /admin/publications/{selectionId}/resend` | 관리자 재게시(backend #50). 본문 `{"confirmedNotPosted": true}`는 `UNKNOWN`일 때만 필요하다. 텔레그램을 한 번 부르고(자동 재시도 없음) `200 {"selectionId", "resend", "status", "errorCode"}`. 원래 기록은 그대로 두고 `publication_resend`(V2)에 새 행을 남긴다. 거절: `404 PUBLICATION_NOT_FOUND`, `409 ALREADY_POSTED`, `409 CONFIRMATION_REQUIRED`, `409 PUBLICATION_IN_PROGRESS`(아직 게시 중), `503 TELEGRAM_NOT_CONFIGURED`, `400 INVALID_REQUEST` |
 | `POST /v1/admin-alerts` | `202`(본문 없음). 평가 서비스가 보내는 `PUBLICATION_HELD`·`PUBLISHED_PARTIAL`·`DELIVERY_FAILED`만 받는다. 형식 오류는 `400 INVALID_ALERT` |
 
 오류 본문은 `{"error": 코드}`다. 상태는 `ACCEPTED`·`POSTED`·`FAILED`(`TELEGRAM_REJECTED` 거절, `TELEGRAM_UNAVAILABLE` 재시도 소진)·`UNKNOWN`(`TELEGRAM_RESPONSE_LOST`)이다. 두 `FAILED` 코드 모두 채널에 올라가지 않은 경우다. `INVALID_ALERT`와 `TELEGRAM_UNAVAILABLE`은 2026-12-13 팀원 B가 정했고 결정 기록 30절(PR #26)에 더한다.

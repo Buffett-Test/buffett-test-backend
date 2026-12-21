@@ -102,6 +102,58 @@ class PublicationStore {
 				.update());
 	}
 
+	/** The latest admin resend of a selection (V2) and how many there were. */
+	record Resend(int resendNo, String status, OffsetDateTime postedAt, String errorCode, int count) {}
+
+	Optional<Resend> latestResend(String selectionId) {
+		return jdbc.sql("""
+				SELECT resend_no, status, posted_at, error_code, count(*) OVER () AS count FROM publication_resend
+				WHERE selection_id = :selection ORDER BY resend_no DESC LIMIT 1
+				""").param("selection", selectionId)
+				.query((rs, row) -> new Resend(rs.getInt("resend_no"), rs.getString("status"),
+						rs.getObject("posted_at", OffsetDateTime.class), rs.getString("error_code"), rs.getInt("count")))
+				.optional();
+	}
+
+	/**
+	 * Records the next resend as SENDING before its Telegram call. Empty when another resend of the selection is in
+	 * flight or just took the same number.
+	 */
+	Optional<Integer> beginResend(String selectionId, boolean confirmedNotPosted, OffsetDateTime at) {
+		try {
+			return Optional.of(jdbc.sql("""
+					INSERT INTO publication_resend (selection_id, resend_no, confirmed_not_posted, requested_at, status)
+					SELECT :selection, COALESCE(max(resend_no), 0) + 1, :confirmed, :at, 'SENDING'
+					FROM publication_resend WHERE selection_id = :selection
+					RETURNING resend_no
+					""").param("selection", selectionId).param("confirmed", confirmedNotPosted).param("at", at)
+					.query(Integer.class).single());
+		} catch (org.springframework.dao.DuplicateKeyException ex) {
+			return Optional.empty();
+		}
+	}
+
+	/** Judges a SENDING resend once: POSTED with its message, or FAILED/UNKNOWN with the error code. */
+	void finishResend(String selectionId, int resendNo, String status, Long messageId, String errorCode,
+			OffsetDateTime at) {
+		requireOne(selectionId, jdbc.sql("""
+				UPDATE publication_resend SET status = :status, error_code = :error, message_id = :messageId,
+				       posted_at = CASE WHEN :status = 'POSTED' THEN CAST(:at AS timestamptz) END, finished_at = :at
+				WHERE selection_id = :selection AND resend_no = :no AND status = 'SENDING'
+				""").param("selection", selectionId).param("no", resendNo).param("status", status)
+				.param("error", errorCode, java.sql.Types.VARCHAR).param("messageId", messageId, java.sql.Types.BIGINT)
+				.param("at", at).update());
+	}
+
+	/** After a restart: a resend that was being sent may have been posted. */
+	List<String> markInterruptedResendsUnknown(OffsetDateTime at) {
+		return jdbc.sql("""
+				UPDATE publication_resend SET status = 'UNKNOWN', error_code = 'TELEGRAM_RESPONSE_LOST', finished_at = :at
+				WHERE status = 'SENDING'
+				RETURNING selection_id
+				""").param("at", at).query(String.class).list();
+	}
+
 	private static void requireOne(String selectionId, int updated) {
 		if (updated != 1) {
 			throw new IllegalStateException("Publication " + selectionId + " was not in progress");
