@@ -29,8 +29,9 @@ import tools.jackson.databind.JsonNode;
  * an update already recorded is skipped, so neither a repeated delivery nor a restart (even one between recording and
  * running) runs it again. A command lost that way is checked with {@code /status} and sent again by the admin.
  * <p>
- * Only text messages in the admin chat ({@code telegram.admin-chat-id}) from an allowed user
- * ({@code telegram.admin-user-ids}) reach {@link AdminCommands}. Everything else is recorded as ignored and gets no
+ * Only text messages in the admin chat ({@code telegram.admin-chat-id}) from a member who is not a bot reach
+ * {@link AdminCommands}: the admin chat is private and holds only admins. {@code telegram.admin-user-ids}, when set,
+ * narrows this to the listed members. Everything else is recorded as ignored and gets no
  * answer. A command older than {@code telegram.admin-bot.stale-after} (left while polling was off) is not run.
  */
 @Component
@@ -103,7 +104,7 @@ class AdminBotPoller implements SmartLifecycle {
 			return false;
 		}
 		String missing = !telegram.configured() ? "TELEGRAM_BOT_TOKEN"
-				: adminChat.isEmpty() ? "TELEGRAM_ADMIN_CHAT_ID" : adminUsers.isEmpty() ? "TELEGRAM_ADMIN_USER_IDS" : null;
+				: adminChat.isEmpty() ? "TELEGRAM_ADMIN_CHAT_ID" : null;
 		if (missing != null) {
 			log.error("Admin bot polling is on but {} is empty: not polling", missing);
 			return false;
@@ -132,7 +133,8 @@ class AdminBotPoller implements SmartLifecycle {
 		}
 		running = true;
 		thread = Thread.ofPlatform().name("admin-bot-poller").daemon().start(this::loop);
-		log.info("Admin bot polling started for {} allowed user(s)", userIds.size());
+		log.info("Admin bot polling started; commands from {}", userIds.isEmpty() ? "every member of the admin chat"
+				: userIds.size() + " listed member(s) of the admin chat");
 	}
 
 	@Override
@@ -240,11 +242,16 @@ class AdminBotPoller implements SmartLifecycle {
 		JsonNode chat = message.path("chat").path("id");
 		JsonNode from = message.path("from");
 		if (!chat.canConvertToLong() || chat.asLong() != chatId || !from.path("id").canConvertToLong()
-				|| from.path("is_bot").asBoolean(false) || !userIds.contains(from.path("id").asLong())) {
+				|| from.path("is_bot").asBoolean(false) || !allowed(from.path("id").asLong())) {
 			return null;
 		}
 		return new AdminCommands.Message(update.path("update_id").asLong(), chatId, from.path("id").asLong(),
 				message.path("text").asString(), Instant.ofEpochSecond(message.path("date").asLong()));
+	}
+
+	/** Every member of the admin chat, or only the listed ones when telegram.admin-user-ids is set. */
+	private boolean allowed(long userId) {
+		return userIds.isEmpty() || userIds.contains(userId);
 	}
 
 	private static OptionalLong next(OptionalLong last) {
