@@ -90,4 +90,14 @@ class PublicationControllerTest {
 				.andExpect(status().isBadRequest())
 				.andExpect(content().json("{\"error\":\"INVALID_ALERT\"}", true));
 	}
+
+	@Test
+	void theRecoveryFinishedAlertIsAcceptedWithoutOccurredAt() throws Exception {
+		// As the admin recovery sends it (backend #50).
+		mvc.perform(post("/v1/admin-alerts").contentType(MediaType.APPLICATION_JSON)
+				.content("{\"kind\":\"RECOVERY_FINISHED\",\"batchId\":\"2026-W51\",\"reason\":\"ALREADY_DECIDED\","
+						+ "\"evaluated\":3,\"total\":30,\"selectionStatus\":\"NOT_STARTED\"}"))
+				.andExpect(status().isAccepted());
+		verify(alerts).send(any());
+	}
 }

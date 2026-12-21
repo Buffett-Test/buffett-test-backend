@@ -76,6 +76,7 @@ class PublicationResends {
 		Result answer = switch (result) {
 			case TelegramClient.Posted posted -> {
 				store.finishResend(selectionId, resendNo, "POSTED", posted.messageId(), null, now());
+				publications.announcePosted(selectionId, resendNo);
 				yield new Result(selectionId, resendNo, "POSTED", null);
 			}
 			case TelegramClient.Rejected rejected -> end(selectionId, resendNo, "FAILED", "TELEGRAM_REJECTED");

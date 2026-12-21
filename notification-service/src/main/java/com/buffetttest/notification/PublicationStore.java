@@ -39,6 +39,19 @@ class PublicationStore {
 				.param("selection", publication.selectionId()).param("request", body).query(Boolean.class).single();
 	}
 
+	/** What a publication says, for the admin's PUBLISHED alert: its kind, how many candidates, and the as-of time. */
+	record Summary(String kind, int candidates, OffsetDateTime asOf) {}
+
+	Optional<Summary> summary(String selectionId) {
+		return jdbc.sql("""
+				SELECT kind, jsonb_array_length(request -> 'candidates') AS candidates, request ->> 'asOf' AS as_of
+				FROM publication WHERE selection_id = :selection
+				""").param("selection", selectionId)
+				.query((rs, row) -> new Summary(rs.getString("kind"), rs.getInt("candidates"),
+						rs.getString("as_of") == null ? null : OffsetDateTime.parse(rs.getString("as_of"))))
+				.optional();
+	}
+
 	Optional<Row> find(String selectionId) {
 		return jdbc.sql(SELECT + " WHERE selection_id = :selection").param("selection", selectionId)
 				.query(this::row).optional();
