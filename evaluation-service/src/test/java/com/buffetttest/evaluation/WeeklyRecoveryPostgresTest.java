@@ -133,6 +133,8 @@ class WeeklyRecoveryPostgresTest {
 		when(clients.submitSelection(anyMap())).thenReturn("JOB-L2");
 		when(clients.getJob("JOB-L2")).thenReturn(Map.of("jobId", "JOB-L2", "status", "FAILED",
 				"error", Map.of("code", "OUTPUT_INVALID", "message", "fixture")));
+		// The admin recovers after the first run, so the reselection begins later and orders after SEL-1.
+		now.set(now.get().plusSeconds(60));
 
 		assertEquals(new WeeklyRecovery.Started(BATCH.batchId(), List.of(SAMSUNG), List.of()), recovery.start(WINDOW));
 		background.getFirst().run();
