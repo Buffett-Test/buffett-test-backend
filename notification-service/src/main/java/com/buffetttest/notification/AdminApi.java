@@ -47,8 +47,9 @@ class AdminApi {
 	@Autowired
 	AdminApi(@Value("${evaluation.url}") String evaluationUrl,
 			@Value("${telegram.admin-bot.notification-url}") String notificationUrl) {
-		// Resend calls Telegram once and waits up to its 15 s timeout, so the read timeout is well above that.
-		this(evaluationUrl, notificationUrl, Duration.ofSeconds(40));
+		// A resend waits for the channel post and then the PUBLISHED alert, each up to 5 s to connect and 15 s to
+		// answer (40 s), so the read timeout is well above that: a resend that posted is not reported as unknown.
+		this(evaluationUrl, notificationUrl, Duration.ofSeconds(60));
 	}
 
 	AdminApi(String evaluationUrl, String notificationUrl, Duration readTimeout) {
