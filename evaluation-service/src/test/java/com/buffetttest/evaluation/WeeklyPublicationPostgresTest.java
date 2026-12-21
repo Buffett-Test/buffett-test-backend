@@ -243,6 +243,28 @@ class WeeklyPublicationPostgresTest {
 	}
 
 	@Test
+	void aReselectionRecordedByTheCutoffIsTheOnePublishedAndTheFirstSelectionIsKept() {
+		recordSelection("SEL-1", "FULL", "SELECTED",
+				new SelectionVerification.Verification(false, false, List.of("Large 집계가 기업별 판정과 다름")));
+		Map<String, Object> reselection = new LinkedHashMap<>(store.selectionRequest("SEL-1"));
+		reselection.put("selectionId", "SEL-2");
+		transaction.executeWithoutResult(status -> store.beginSelection(BATCH.batchId(), "SEL-1", "SEL-2",
+				reselection, T0.plusHours(2)));
+		store.saveSelectionJob(BATCH.batchId(), "SEL-2", "JOB-SEL-2");
+		store.recordSelectionResult(BATCH.batchId(), "SEL-2",
+				new TerminalResult("COMPLETED", largeResult("SEL-2", "FULL", "SELECTED"), null, T0.plusHours(3)),
+				new SelectionVerification.Verification(true, false, List.of()));
+
+		publication.run(CUTOFF.toInstant());
+
+		PublicationRecords.Decision decision = records.find(BATCH.batchId()).orElseThrow();
+		assertEquals(List.of("CANDIDATES", "SEL-2"), List.of(decision.decision(), decision.selectionId()));
+		assertEquals(List.of("GET SEL-2", "POST SEL-2"), calls);
+		assertEquals("SN-A", store.selectionEntries("SEL-2").getFirst().snapshotId(), "the reselection keeps the pinned snapshot");
+		assertEquals("COMPLETED", store.selectionResult("SEL-1").orElseThrow().status(), "the first selection stays");
+	}
+
+	@Test
 	void aResultStoredAfterTheCutoffDoesNotCountAndIsKeptInternally() {
 		begin("SEL-1");
 		store.saveSelectionJob(BATCH.batchId(), "SEL-1", "JOB-L1");
