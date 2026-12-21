@@ -141,6 +141,77 @@ class TelegramClientTest {
 		assertFalse(client().send("-100123", "x").toString().contains("fixture-token"));
 	}
 
+	// --- getUpdates (B08-01): the admin bot's long poll ---
+
+	@Test
+	void aLongPollAsksForMessagesAfterTheOffsetAndReturnsTheUpdates() {
+		status = 200;
+		answer = """
+				{"ok":true,"result":[{"update_id":7,"message":{"text":"/status"}},{"update_id":8}]}""";
+
+		TelegramClient.Polled polled = client().getUpdates(java.util.OptionalLong.of(7), Duration.ofSeconds(1));
+
+		TelegramClient.Updates updates = assertInstanceOf(TelegramClient.Updates.class, polled);
+		assertEquals(2, updates.updates().size());
+		assertEquals(7, updates.updates().get(0).path("update_id").asLong());
+		assertEquals("/bot" + TOKEN + "/getUpdates", path.get());
+		Map<String, Object> sent = PublicationMessageTest.JSON.readValue(body.get(), new TypeReference<>() {});
+		assertEquals(7, ((Number) sent.get("offset")).longValue());
+		assertEquals(1, ((Number) sent.get("timeout")).intValue());
+		assertEquals(java.util.List.of("message"), sent.get("allowed_updates"));
+	}
+
+	@Test
+	void theFirstLongPollHasNoOffset() {
+		status = 200;
+		answer = """
+				{"ok":true,"result":[]}""";
+
+		assertEquals(new TelegramClient.Updates(java.util.List.of()),
+				client().getUpdates(java.util.OptionalLong.empty(), Duration.ofSeconds(1)));
+		Map<String, Object> sent = PublicationMessageTest.JSON.readValue(body.get(), new TypeReference<>() {});
+		assertFalse(sent.containsKey("offset"));
+	}
+
+	@Test
+	void anotherPollerIsAConflictAndABadTokenIsRefused() {
+		status = 409;
+		answer = """
+				{"ok":false,"error_code":409,"description":"Conflict: terminated by other getUpdates request"}""";
+		assertEquals(new TelegramClient.Conflict(), client().getUpdates(java.util.OptionalLong.empty(), Duration.ofSeconds(1)));
+
+		status = 401;
+		answer = """
+				{"ok":false,"error_code":401}""";
+		assertEquals(new TelegramClient.Refused(401), client().getUpdates(java.util.OptionalLong.empty(), Duration.ofSeconds(1)));
+	}
+
+	@Test
+	void aLongPollIsRetriedOnTooManyRequestsServerErrorsUnreadableAnswersAndTimeouts() {
+		status = 429;
+		answer = """
+				{"ok":false,"parameters":{"retry_after":9}}""";
+		TelegramClient.RetryPoll limited = assertInstanceOf(TelegramClient.RetryPoll.class,
+				client().getUpdates(java.util.OptionalLong.empty(), Duration.ofSeconds(1)));
+		assertEquals(Duration.ofSeconds(9), limited.after());
+
+		status = 502;
+		answer = "bad gateway";
+		assertInstanceOf(TelegramClient.RetryPoll.class, client().getUpdates(java.util.OptionalLong.empty(), Duration.ofSeconds(1)));
+
+		status = 200;
+		answer = """
+				{"ok":true,"result":{}}""";
+		assertInstanceOf(TelegramClient.RetryPoll.class, client().getUpdates(java.util.OptionalLong.empty(), Duration.ofSeconds(1)));
+
+		answer = """
+				{"ok":true,"result":[]}""";
+		delayMillis = 3000; // longer than the 1 s wait plus the 1 s request margin
+		TelegramClient.RetryPoll timedOut = assertInstanceOf(TelegramClient.RetryPoll.class,
+				client().getUpdates(java.util.OptionalLong.empty(), Duration.ofSeconds(1)));
+		assertFalse(timedOut.toString().contains("fixture-token"));
+	}
+
 	private static void send(HttpExchange exchange, int status, String body) throws IOException {
 		byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
 		exchange.getResponseHeaders().add("Content-Type", "application/json");

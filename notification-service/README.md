@@ -36,6 +36,39 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 
 별도 관리자 채팅(`TELEGRAM_ADMIN_CHAT_ID`, 같은 봇)으로 보낸다. 평가 서비스가 요청한 `PUBLICATION_HELD`·`PUBLISHED_PARTIAL`(일부 기업의 평가가 빠진 채 게시, 평가한 기업 수 포함)·`DELIVERY_FAILED`와 이 서비스가 직접 올리는 `TELEGRAM_FAILED`·`TELEGRAM_UNKNOWN`이다. 배치·선정 ID·사유·설명·시각(KST)과 고지 전문만 담고 리포트 링크는 넣지 않는다. 한 번 보내고 결과는 로그에만 남긴다(봇 토큰은 로그에 남기지 않는다). 관리자 채팅이 비어 있으면 보내지 않고 경고 로그만 남긴다.
 
+## 관리자 채팅 명령 (B08-01·B08-02)
+
+관리자 채팅의 명령을 텔레그램 `getUpdates` 롱 폴링으로 받아, 관리자 API(backend #50)를 HTTP로 부르고 결과를 같은 채팅에 회신한다. 웹훅이 아니라 밖에 포트를 열지 않는다.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `/status [일요일]` | 평가 서비스 `GET /admin/weekly/status`. 배치·기준 시점·마감, Small 집계와 완료되지 않은 기업, 선정 시도, 게시 결정, 채널 게시 상태, 리포트 ID를 한 메시지로 보낸다. 날짜를 빼면 가장 최근 주다. KST 오늘 또는 그 이전의 가장 가까운 일요일을 보고, 그 주 배치가 아직 없으면(일요일 09:00 전) 한 주 전을 본다 |
+| `/recover [일요일]` | 상태를 읽어 다시 평가할 기업 수를 보여 주고 확인 코드를 준다. 게시가 결정된 주는 코드를 주지 않는다. 확인하면 `POST /admin/weekly/recover` |
+| `/resend <선정 ID>` | 게시 상태를 읽는다. `FAILED`면 확인 코드를, `UNKNOWN`이면 채널에 글이 없는지 먼저 확인하라는 경고와 함께 확인 코드를 준다. `POSTED`·게시 중이면 코드를 주지 않는다. 확인하면 이 서비스의 `POST /admin/publications/{selectionId}/resend`를 HTTP로 부른다(`UNKNOWN`이었으면 `confirmedNotPosted: true`) |
+| `/revoke <리포트 ID> <사유>` | 사유와 함께 확인 코드를 준다. 확인하면 평가 서비스 `POST /admin/reports/{reportId}/revoke` |
+| `/confirm <코드>` | 위 세 명령 중 하나를 실행한다 |
+| `/help` | 명령 안내 |
+
+- **2단계 확인(V3 `admin_confirmation`)**: 되돌릴 수 없는 세 명령은 실행할 내용과 6자리 코드만 보여 준다. 코드는 요청한 관리자만, 5분 안에, 한 번 쓸 수 있다. 쓰는 순간을 SQL 한 문으로 기록하므로 같은 코드를 두 번 보내도 한 번만 실행된다. 다른 관리자의 코드, 만료된 코드, 쓴 코드, 없는 코드는 이유를 회신하고 실행하지 않는다. 코드 행은 쓴 시각 말고는 바뀌지 않고 지울 수 없다.
+- **관리자 API 호출**: 각 API를 한 번만 부르고 다시 부르지 않는다. 연결하지 못했으면 "실행되지 않았다"고, 보낸 뒤 응답을 받지 못했으면(재게시는 채널 게시와 관리자 알림을 기다리므로 60초) "결과를 알 수 없으니 `/status`로 확인하기 전에는 다시 요청하지 말라"고 회신한다. 오류 코드(`ALREADY_DECIDED`·`RECOVERY_RUNNING`·`ALREADY_POSTED`·`CONFIRMATION_REQUIRED` 등)는 한국어 설명으로 바꿔 회신한다.
+- **회신**: 평문 한 건, 4096자 이내(넘으면 줄 끝에서 자르고 "… (길어서 생략)"). 선정 ID·리포트 ID는 넣지만 리포트 링크와 토큰은 넣지 않는다. 명령이 아닌 글에는 회신하지 않는다.
+
+| 설정 | 환경 변수 | 기본값 |
+| --- | --- | --- |
+| `telegram.admin-bot.polling-enabled` | `TELEGRAM_ADMIN_POLLING` | `false`. 한 봇은 한 프로세스만 폴링할 수 있어 홈 서버에서만 켠다 |
+| `telegram.admin-chat-id` | `TELEGRAM_ADMIN_CHAT_ID` | 관리자 알림과 같은 채팅 |
+| `evaluation.url` | `EVALUATION_URL` | `http://localhost:8082`(Compose는 `http://evaluation-service:8082`) |
+| `telegram.admin-bot.notification-url` | `ADMIN_NOTIFICATION_URL` | `http://localhost:8083`(이 서비스) |
+| `telegram.admin-bot.confirm-ttl` | | `PT5M`(확인 코드 유효 시간) |
+| `telegram.admin-bot.wait` | | `PT50S`(롱 폴링 대기) |
+| `telegram.admin-bot.stale-after` | | `PT5M`. 이보다 오래된 명령은 실행하지 않는다 |
+
+- **전용 스레드** `admin-bot-poller`에서 돈다. 폴링을 켰는데 봇 토큰·관리자 채팅·사용자 ID 중 하나가 비었거나 숫자가 아니면 시작하지 않는다.
+- **권한**: 관리자 채팅(비공개, 관리자만 참여)에서 보낸 글만 처리한다. 방이 비공개이고 관리자만 들어와 있으므로 그 방의 멤버 누구나 명령할 수 있다(별도 사용자 목록 없음). 다른 채팅(봇과의 개인 채팅 포함), 봇, 글이 아닌 메시지는 응답 없이 무시한다. 확인 코드는 방 안에서도 요청한 사람만 쓸 수 있다. 그룹에서 봇이 모든 명령을 받도록 봇을 그 방의 관리자로 두거나 BotFather `/setprivacy`로 프라이버시 모드를 끈다.
+- **최대 한 번 실행**: 받은 업데이트마다 `admin_update`(V3)에 `update_id`를 먼저 기록하고 그다음 처리한다. 이미 기록된 업데이트는 건너뛴다. 그래서 텔레그램이 같은 업데이트를 다시 보내거나, 기록과 실행 사이에 재시작해도 같은 명령이 다시 실행되지 않는다. 이렇게 사라진 명령은 관리자가 `/status`로 확인하고 다시 보낸다. 다음 폴링은 기록된 가장 큰 `update_id` 다음부터 받는다. 기록하지 못한 업데이트는 실행하지 않고 다음 폴링에서 다시 받는다.
+- **기록(V3 `admin_update`)**: `update_id`·받은 시각·결과(`ACCEPTED` 처리, `IGNORED` 무시, `STALE` 오래됨)만 남기고, 글 내용과 보낸 사람은 남기지 않는다. 수정·삭제·`TRUNCATE` 불가.
+- **텔레그램 오류**: `409`(다른 폴러나 웹훅이 있음)는 30초, 그 밖의 `4xx`(토큰 오류 등)는 5분, `429`·`5xx`·타임아웃은 5초 또는 `retry_after`만큼 기다린 뒤 다시 폴링한다. 봇 토큰은 로그에 남기지 않는다.
+
 ## 검증 진입점
 
 Backend 루트에서 `.\gradlew.bat :notification-service:test :notification-service:bootJar`를 사용한다. 텔레그램은 테스트 대역(루프백 HTTP 서버, Mockito)이며 실제 채널로 보내지 않는다. DB 테스트(`PublicationServicePostgresTest`)는 평가 서비스와 같은 격리 DB `buffett_b02_test`와 `B02_TEST_JDBC_*`를 쓴다(준비 방법은 `evaluation-service/README.md`의 "PostgreSQL 이력 테스트 준비"). 환경 변수가 없으면 건너뛴다. `build/test-results/test/TEST-com.buffetttest.notification.PublicationServicePostgresTest.xml`의 `tests="17" skipped="0" failures="0"`로 실행 여부를 확인한다.
@@ -48,7 +81,18 @@ Backend 루트에서 `.\gradlew.bat :notification-service:test :notification-ser
 - `PublicationServicePostgresTest` 17건: 같은 본문 반복(키 순서 무관)은 기존 상태·다른 본문은 `409`, 동시 접수 2건이 한 행, 없는 ID, 게시 한 번과 반복 요청 시 재게시 없음(상태가 `notification-publish-status.json`과 같음), 정상 0개의 링크 없는 글, 응답 유실의 `UNKNOWN`(`notification-publish-unknown.json`과 같음)·관리자 알림·재게시 없음, 거절의 `FAILED`(`notification-publish-failed.json`과 같음)·관리자 알림, `429` 최대 3회 재시도 후 `FAILED`(`TELEGRAM_UNAVAILABLE`, 관리자 알림에 원인 표시), 5분 넘는 대기의 `FAILED`(`TELEGRAM_UNAVAILABLE`), 연결 실패 재시도 후 게시, 발송 중 재시작의 `UNKNOWN`과 미발송 건 게시, 재시작 뒤 이 프로세스가 시작한 발송은 복구가 늦게 끼어들어도 `UNKNOWN`이 되지 않음, 토큰·채널 없음, 기록 수정·삭제 거부, 관리자 알림 1회.
 - 실행: 일회용 PostgreSQL 19(127.0.0.1:55432)로 `:notification-service:test :notification-service:bootJar --rerun-tasks` 종료 코드 0, 39건 통과, 실패 0, 스킵 0. 같은 DB에 두 서비스 jar를 띄워 마이그레이션과 `202`·`200`·`404`·`409`·`400` 응답을 확인했다(토큰 없음, 발송 없음).
 
+### 검증: 관리자 채팅 명령 B08-01·B08-02 (2026-12-21, 기준 8f79b3a + 작업 트리)
+
+- `TelegramClientTest` 4건 추가(총 12건, 루프백 대역): `getUpdates`의 경로·`offset`·`timeout`·`allowed_updates`, 첫 폴링의 `offset` 없음, `409`는 충돌·`401`은 거절, `429`(`retry_after`)·`5xx`·읽을 수 없는 `200`·타임아웃은 재시도, 결과 문자열에 토큰 없음.
+- `AdminBotPollerTest` 11건(텔레그램 Mockito, 기록은 메모리 대역): 관리자 채팅방 멤버 누구나의 글이 처리기로 넘어감(봇·개인 채팅·다른 방 제외), 다른 채팅·개인 채팅·봇·글 아닌 메시지·수정된 메시지는 무시하고 응답 없음, 5분 넘은 명령은 실행 안 함, 같은 업데이트 반복 전달 시 한 번만 실행하고 `offset` 전진, 재시작 뒤 기록된 업데이트 다음부터 받고 다시 온 업데이트는 실행 안 함, 기록 실패한 업데이트는 실행하지 않고 다시 받음, 처리기 실패는 다시 실행하지 않고 다음 명령은 실행, 텔레그램 오류별 대기, 기본 꺼짐·설정 누락·숫자 아닌 방 ID·처리기 없음이면 시작 안 함, 전용 스레드의 시작·정지.
+- `AdminApiTest` 3건(루프백 대역): 명령마다 경로·쿼리·본문(`reason`, `confirmedNotPosted`)으로 한 번씩 호출, 오류 본문의 코드 보존, 연결 거부는 미발송·응답 없음은 결과 불명이고 다시 부르지 않음.
+- `AdminBotTest` 12건(관리자 API·텔레그램 Mockito, 확인 코드는 메모리 대역): 도움말·알 수 없는 명령·사용법, 명령 아닌 글은 회신 없음, 날짜 없는 `/status`는 가장 최근 일요일이고 배치가 없으면 한 주 전을 한 번만 조회, 일요일 아닌 날짜 거부, #50 계약 예시의 상태 응답을 ID는 있고 링크 없이 한 메시지로, 400개 기업도 4096자 이내, `/recover`·`/resend`·`/revoke`는 코드만 주고 API 호출 0회, `/confirm` 한 번에 호출 1회·같은 코드 재사용 거부, 다른 관리자·만료·없는 코드 거부, 게시 결정된 주·`POSTED`·게시 중·없는 선정은 코드 없음, `UNKNOWN` 재게시만 `confirmedNotPosted`, 응답 없음·`409`·미발송 회신과 재호출 없음, 재게시가 다시 불명이면 다시 보내지 말라는 회신, 폐기 사유 전달.
+- `AdminBotPostgresTest` 8건: V1→V2→V3 순서 적용, 업데이트당 한 행과 마지막 `update_id`, 같은 업데이트 동시 기록 8건 중 1건만 성공, 기록 수정·삭제·`TRUNCATE`·잘못된 결과 값 거부, 재시작해도 같은 명령 1회만 실행, 확인 코드는 요청한 관리자만·한 번만·만료 전에만 쓰임, 같은 코드 동시 확인 8건 중 1건만 실행, 코드의 재사용·대상·만료 변경·삭제·잘못된 행 거부.
+- 실행: 일회용 PostgreSQL 19(127.0.0.1:55432)로 `:notification-service:test :notification-service:bootJar :evaluation-service:test :evaluation-service:bootJar --rerun-tasks` 종료 코드 0. 알림 서비스 87건 통과(실패 0, 스킵 0), 평가 서비스 206건 통과(실패 0, 스킵 5: 외부 서비스가 필요한 `*LiveTest`). 빈 테이블에서 마지막 `update_id`를 읽지 못해 폴링이 시작되지 않던 오류를 DB 테스트에서 찾아 고쳤다.
+- 로컬 왕복(일회용 DB, 텔레그램은 루프백 대역, 실제 텔레그램 연결 없음): 두 서비스 jar를 띄우고 폴링을 켰다. 채널 첫 게시를 대역이 `500`으로 받아 `UNKNOWN`이 된 게시에 `/resend` → 채널 확인 경고와 코드 → `/confirm` → 실제 재게시 API(`confirmedNotPosted: true`)로 채널 두 번째 게시, 상태 `POSTED`·`resends: 1`. 같은 코드 재전송은 거부했다. `/status`·`/recover`는 실제 평가 서비스의 `BATCH_NOT_FOUND`를, `/revoke` 확인은 `REPORT_NOT_FOUND`를 회신했다. 허용되지 않은 사용자 2건과 다른 채팅 1건은 회신 없이 `IGNORED`로만 남았다(`ACCEPTED` 9, `IGNORED` 3). 이 왕복은 사용자 허용 목록이 있던 때의 것이고, 이후 방 멤버 누구나로 바꿨다. 로그에 봇 토큰 없음.
+
 ### 남은 점
 
+- 관리자 알림 `PUBLISHED`·`EVALUATION_FAILED`·`RECOVERY_FINISHED`(B08-03)와 홈 서버 관리자 채팅 왕복(B08-04)은 아직이다. 그 전까지 평가 서비스가 보내는 `RECOVERY_FINISHED`는 `400 INVALID_ALERT`로 거절된다.
 - 실제 채널·관리자 채팅으로의 게시는 M1에서 승인된 테스트 채널로 확인한다.
 - `INVALID_ALERT`·`TELEGRAM_UNAVAILABLE`을 architecture 결정 기록 30절과 examples README에 반영해야 한다(PR #26).

@@ -58,6 +58,9 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_CHANNEL_ID: ${TELEGRAM_CHANNEL_ID:-}
       TELEGRAM_ADMIN_CHAT_ID: ${TELEGRAM_ADMIN_CHAT_ID:-}
+      # Admin-chat commands (backend #50): polling stays off unless the home server turns it on.
+      TELEGRAM_ADMIN_POLLING: ${TELEGRAM_ADMIN_POLLING:-false}
+      EVALUATION_URL: http://evaluation-service:8082
 
   gateway:
     build: {context: ., args: {MODULE: gateway}}
