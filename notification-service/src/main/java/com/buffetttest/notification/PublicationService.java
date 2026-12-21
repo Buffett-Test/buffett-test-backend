@@ -133,6 +133,7 @@ class PublicationService {
 			case TelegramClient.Posted posted -> {
 				store.posted(row.selectionId(), posted.messageId(), now);
 				log.info("Publication {} posted (attempt {})", row.selectionId(), row.attempts());
+				announcePosted(row.selectionId(), null);
 			}
 			case TelegramClient.Rejected rejected -> end(row.selectionId(), "FAILED", "TELEGRAM_REJECTED", now,
 					"rejected with HTTP " + rejected.httpStatus());
@@ -169,6 +170,18 @@ class PublicationService {
 			alerts.publicationEnded(selectionId, "UNKNOWN", "TELEGRAM_RESPONSE_LOST");
 		}
 		recovered = true;
+	}
+
+	/**
+	 * PUBLISHED to the admin chat, after the first post or an admin resend ({@code resendNo}) became POSTED. The post
+	 * already stands, so a failure here is only logged.
+	 */
+	void announcePosted(String selectionId, Integer resendNo) {
+		try {
+			alerts.published(selectionId, store.summary(selectionId).orElse(null), resendNo);
+		} catch (RuntimeException ex) {
+			log.error("PUBLISHED alert for {} was not sent ({})", selectionId, ex.getClass().getSimpleName());
+		}
 	}
 
 	private void end(String selectionId, String status, String errorCode, OffsetDateTime now, String reason) {

@@ -360,6 +360,20 @@ $env:B04_NOTIFICATION_URL = 'http://127.0.0.1:18083'; $env:B04_FAKE_TELEGRAM_POR
 - 한 배치에는 첫 평가와 재평가 중 하나만 돈다(`BatchRuns`, 프로세스 메모리). 재시작하면 진행 중인 실행도 없으므로 메모리로 충분하다.
 - 기다리는 시간은 `evaluation.recovery-wait`(기본 `PT3H`)로 Small과 Large에 각각 적용한다.
 
+## 평가 실패 관리자 알림 (`EVALUATION_FAILED`)
+
+주간 평가(`WeeklyEvaluationScheduler.dispatch`, 일요일 정기 실행과 `/admin/weekly/evaluate`)가 자체 재시도 뒤에도 끝내지 못한 것을 관리자 채팅에 알린다(`EvaluationFailureAlerts`). 관리자가 게시 결정 전에 `/recover`로 재평가를 부를 수 있게 하기 위함이다.
+
+| 사유 | 때 |
+| --- | --- |
+| `SMALL` | 스냅샷을 하나도 만들지 못함, 평가를 마친 기업이 없어 Large를 요청하지 않음, 실패 재시도 뒤에도 실패·미평가 기업이 남은 채 선정을 요청함(수를 함께 적음) |
+| `LARGE` | 한 번의 자동 재선정 뒤에도 마지막 선정이 `FAILED`, 기록 기한 안에 결과가 오지 않음 |
+| 그 단계 | 실행이 예외로 멈춤 |
+
+본문은 `kind`·`batchId`·`selectionId`·`reason`·`detail`·`occurredAt`에 `sunday`와 `decisionAt`(그 실행의 게시 결정 시각)을 더한다. 전송은 백그라운드 스레드에서 하므로 실행의 기다림·재시도·기록을 늦추거나 바꾸지 않는다. 관리자 재평가(`WeeklyRecovery`)는 이 알림을 쓰지 않고 `RECOVERY_FINISHED`로 알린다.
+
+- 검증: `EvaluationFailureAlertsTest` 10건(실행기·알림 클라이언트 Mockito). 경우마다 1건과 본문 전체, 모두 성공한 주·재선정이 통과한 주는 0건, 알림이 백그라운드에만 맡겨지고 실패해도 실행이 기록과 재선정까지 진행함, 재평가 쪽에는 이 알림을 부를 길이 없음.
+
 ## B02 검증 진입점
 
 Backend 루트에서 `.\gradlew.bat :evaluation-service:test :evaluation-service:bootJar`를 사용한다. 루프백 계약 테스트와 배치 조정 테스트는 기본 실행에 포함된다. PostgreSQL 이력 테스트는 별도로 준비한 테스트 전용 `buffett_b02_test`에서만 실행한다. `B02_TEST_JDBC_URL`은 5432보다 큰 포트를 사용하는 `127.0.0.1`의 PostgreSQL URL, `B02_TEST_JDBC_USER`와 `B02_TEST_JDBC_PASSWORD`는 해당 DB에만 접근하는 테스트 자격 증명이다. 실행할 때마다 생성한 스키마에서 Flyway를 적용하고, 테스트를 마치면 그 스키마를 정리한다. 환경 변수가 없으면 이 테스트는 건너뛴다.
