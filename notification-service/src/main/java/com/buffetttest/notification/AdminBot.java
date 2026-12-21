@@ -22,8 +22,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 /**
- * The admin chat's commands (backend #50): {@code /status}, {@code /recover}, {@code /resend}, {@code /revoke},
- * {@code /confirm} and {@code /help}. Each answer is one plain-text message of at most 4096 characters, with IDs but
+ * The admin chat's commands (backend #50, #57): {@code /status}, {@code /evaluate}, {@code /recover},
+ * {@code /publish}, {@code /resend}, {@code /revoke}, {@code /confirm} and {@code /help}. Each answer is one plain-text message of at most 4096 characters, with IDs but
  * never a report link or token. The irreversible commands only show what would happen and a one-time code;
  * {@code /confirm <code>} from the same admin within the time limit runs the command, once. An admin API that does
  * not answer is not called again: the admin checks with {@code /status}.
@@ -38,10 +38,12 @@ class AdminBot implements AdminCommands {
 	static final String HELP = """
 			[관리자 명령]
 			/status [일요일] - 주간 평가·게시 상태. 날짜를 빼면 가장 최근 주
+			/evaluate [일요일] - 아직 돌지 않은 주를 지금 선별·평가(실제 모델 비용). 날짜를 빼면 이번 주
 			/recover [일요일] - 게시 결정 전, 실패·미접수 기업을 다시 평가하고 다시 선정
+			/publish [일요일] - 선정이 끝난 주의 게시를 지금 결정하고 채널에 보냄. 날짜를 빼면 이번 주
 			/resend <선정 ID> - 실패한 채널 게시를 다시 보냄
 			/revoke <리포트 ID> <사유> - 리포트 링크를 영구히 막음
-			/confirm <코드> - 위 세 명령을 실행(요청한 관리자만, 5분 안, 한 번)
+			/confirm <코드> - 위 다섯 명령을 실행(요청한 관리자만, 5분 안, 한 번)
 			/help - 이 안내
 			날짜는 2026-12-27처럼 씁니다.""";
 
@@ -100,6 +102,8 @@ class AdminBot implements AdminCommands {
 		return switch (command) {
 			case "/status" -> parts.length > 2 ? usage("/status [일요일]") : status(first);
 			case "/recover" -> parts.length > 2 ? usage("/recover [일요일]") : recover(first, message.fromId());
+			case "/evaluate" -> parts.length > 2 ? usage("/evaluate [일요일]") : evaluate(first, message.fromId());
+			case "/publish" -> parts.length > 2 ? usage("/publish [일요일]") : publish(first, message.fromId());
 			case "/resend" -> first == null || rest != null ? usage("/resend <선정 ID>") : resend(first, message.fromId());
 			case "/revoke" -> first == null || rest == null ? usage("/revoke <리포트 ID> <사유>")
 					: revoke(first, rest, message.fromId());
@@ -221,6 +225,110 @@ class AdminBot implements AdminCommands {
 				+ confirmLine(code);
 	}
 
+	// --- /evaluate, /publish (backend #57) ---
+
+	/** The Sunday asked for, or the coming one (today if it is Sunday) in KST, as the manual run's API defaults to. */
+	private LocalDate comingSunday(String date) {
+		return date == null
+				? LocalDate.ofInstant(clock.instant(), KST).with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
+				: sunday(date);
+	}
+
+	/** Screens and runs a week that has not run (the schedule did not, or its record was cleared), after confirmation. */
+	private String evaluate(String date, long fromId) {
+		LocalDate sunday = comingSunday(date);
+		if (sunday == null) {
+			return "날짜는 2026-12-27처럼 일요일로 씁니다.";
+		}
+		AdminApi.Answer answer = api.status(sunday);
+		if (answer instanceof AdminApi.Ok ok && ok.body().get("claimedAt") != null) {
+			return ok.body().get("batchId") + "(일요일 " + sunday + ")은(는) 이미 평가를 실행한 주입니다. "
+					+ "실패분은 게시 결정 전에 /recover " + sunday + " 로 다시 돌립니다.";
+		}
+		if (!(answer instanceof AdminApi.Ok)
+				&& !(answer instanceof AdminApi.Failed failed && "BATCH_NOT_FOUND".equals(failed.error()))) {
+			return failure(answer, "상태를 읽지 못해 평가를 요청하지 않았습니다");
+		}
+		String code = issue(new AdminConfirmations.Pending(AdminConfirmations.Command.EVALUATE, sunday.toString(), null,
+				false), fromId);
+		return "[평가 실행 확인] 일요일 " + sunday + " 주\n"
+				+ "지금 선별하고, 평가 대상(최대 30곳)마다 실제 모델로 Small을, 그 뒤 Large를 한 번 부릅니다. 비용이 듭니다.\n"
+				+ "결과는 지금부터 24시간 동안 모으고, 끝나면 EVALUATION_FINISHED(실패하면 EVALUATION_FAILED)로 알립니다. "
+				+ "게시는 끝난 뒤 /publish " + sunday + " 로 합니다.\n"
+				+ confirmLine(code);
+	}
+
+	/**
+	 * Decides the week now, after confirmation. The decision is made once per batch, so a week without a finished
+	 * current selection, still running or already decided gets no code; one that cannot be published says it will be
+	 * held for good.
+	 */
+	@SuppressWarnings("unchecked")
+	private String publish(String date, long fromId) {
+		LocalDate sunday = comingSunday(date);
+		if (sunday == null) {
+			return "날짜는 2026-12-27처럼 일요일로 씁니다.";
+		}
+		AdminApi.Answer answer = api.status(sunday);
+		if (!(answer instanceof AdminApi.Ok ok)) {
+			return failure(answer, "상태를 읽지 못해 게시를 요청하지 않았습니다");
+		}
+		Map<String, Object> body = ok.body();
+		Object batchId = body.get("batchId");
+		if (body.get("publication") instanceof Map<?, ?> publication) {
+			return batchId + "은(는) 이미 게시가 결정됐습니다(" + publication.get("decision") + "). 다시 결정하지 않습니다.";
+		}
+		if (Boolean.TRUE.equals(body.get("running"))) {
+			return batchId + "은(는) 평가가 아직 진행 중입니다. 끝난 뒤(EVALUATION_FINISHED) 다시 요청하세요.";
+		}
+		List<?> selections = body.get("selections") instanceof List<?> list ? list : List.of();
+		Map<String, Object> current = selections.stream()
+				.filter(item -> item instanceof Map<?, ?> row && Boolean.TRUE.equals(row.get("current")))
+				.map(item -> (Map<String, Object>) item).findFirst().orElse(null);
+		if (current == null) {
+			return batchId + "은(는) 아직 선정이 없습니다. 지금 게시하면 보류로 확정되므로 요청하지 않았습니다.";
+		}
+		if (!"COMPLETED".equals(current.get("status"))) {
+			return batchId + "의 현재 선정 " + current.get("selectionId") + "이(가) 아직 " + current.get("status")
+					+ "입니다. COMPLETED가 된 뒤 다시 요청하세요.";
+		}
+		boolean publishable = Boolean.TRUE.equals(current.get("publishable"));
+		String code = issue(new AdminConfirmations.Pending(AdminConfirmations.Command.PUBLISH, sunday.toString(), null,
+				false), fromId);
+		return "[게시 확인] " + batchId + " (일요일 " + sunday + ")\n"
+				+ "현재 선정 " + current.get("selectionId") + ": " + current.get("status") + " · " + text(current.get("completion"))
+				+ " · " + text(current.get("batchResult")) + " · 게시 가능 " + (publishable ? "예" : "아니오") + "\n"
+				+ (publishable ? "지금 게시를 결정하고 채널에 보냅니다. 결정은 이 주에 한 번뿐이라 되돌릴 수 없습니다.\n"
+						: "게시할 수 없는 결과라 지금 결정하면 보류(HELD)로 확정되고 채널에는 아무것도 올라가지 않습니다. "
+								+ "되돌릴 수 없습니다. 다시 돌리려면 /recover " + sunday + " 를 먼저 쓰세요.\n")
+				+ confirmLine(code);
+	}
+
+	private static String evaluated(AdminApi.Answer answer) {
+		if (answer instanceof AdminApi.Ok ok) {
+			return "평가를 시작했습니다: " + ok.body().get("batchId") + " · 대상 " + ok.body().get("companies") + "곳 · 가격일 "
+					+ ok.body().get("priceDate") + "\n끝나면 EVALUATION_FINISHED(실패하면 EVALUATION_FAILED)로 알립니다.";
+		}
+		return failure(answer, "평가를 시작하지 못했습니다");
+	}
+
+	private static String published(AdminApi.Answer answer) {
+		if (answer instanceof AdminApi.Ok ok) {
+			Map<String, Object> body = ok.body();
+			String head = "게시를 결정했습니다: " + body.get("batchId") + " · " + body.get("decision")
+					+ (body.get("selectionId") != null ? " · " + body.get("selectionId") : "")
+					+ (body.get("holdReason") != null ? " (" + body.get("holdReason") + ")" : "");
+			if ("HELD".equals(body.get("decision"))) {
+				return head + "\n보류로 확정돼 채널에 올리지 않습니다.";
+			}
+			if (Boolean.TRUE.equals(body.get("deliveryFailed"))) {
+				return head + "\n알림 서비스에 넘기지 못했습니다. /status로 확인하세요.";
+			}
+			return head + "\n알림 서비스가 채널에 게시합니다. 끝나면 PUBLISHED(실패하면 TELEGRAM_FAILED·TELEGRAM_UNKNOWN)로 알립니다.";
+		}
+		return failure(answer, "게시를 결정하지 못했습니다");
+	}
+
 	// --- /resend ---
 
 	private String resend(String selectionId, long fromId) {
@@ -271,6 +379,8 @@ class AdminBot implements AdminCommands {
 		AdminConfirmations.Pending pending = ((AdminConfirmations.Granted) use).pending();
 		return switch (pending.command()) {
 			case RECOVER -> recovered(api.recover(LocalDate.parse(pending.target())));
+			case EVALUATE -> evaluated(api.evaluate(LocalDate.parse(pending.target())));
+			case PUBLISH -> published(api.publish(LocalDate.parse(pending.target())));
 			case RESEND -> resent(pending.target(), api.resend(pending.target(), pending.confirmedNotPosted()));
 			case REVOKE -> revoked(api.revoke(pending.target(), pending.reason()));
 		};
@@ -336,8 +446,10 @@ class AdminBot implements AdminCommands {
 			case "BATCH_NOT_FOUND" -> "그 주의 배치가 없습니다.";
 			case "ALREADY_DECIDED" -> "이미 게시가 결정된 주라 재평가하지 않습니다.";
 			case "RECOVERY_RUNNING" -> "이 주의 재평가가 이미 진행 중입니다.";
-			case "EVALUATION_RUNNING" -> "이 주의 첫 평가가 아직 진행 중입니다.";
+			case "EVALUATION_RUNNING" -> "이 주의 평가나 재평가가 아직 진행 중입니다.";
 			case "NOTHING_TO_RECOVER" -> "다시 평가할 기업이 없습니다.";
+			case "ALREADY_CLAIMED" -> "이미 평가를 실행한 주입니다.";
+			case "NO_TARGETS" -> "선별된 평가 대상이 없습니다(선별 실패 또는 적격 기업 없음).";
 			case "INVALID_SUNDAY" -> "일요일 날짜가 아닙니다.";
 			case "REASON_REQUIRED" -> "사유가 필요합니다.";
 			case "REPORT_NOT_FOUND" -> "리포트가 없거나 이미 폐기됐습니다.";

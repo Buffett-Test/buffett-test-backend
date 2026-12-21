@@ -22,7 +22,7 @@ class AdminConfirmations {
 	private static final SecureRandom RANDOM = new SecureRandom();
 
 	enum Command {
-		RECOVER, RESEND, REVOKE
+		RECOVER, RESEND, REVOKE, EVALUATE, PUBLISH
 	}
 
 	/** What {@code /confirm} runs. {@code target} is the Sunday, the selectionId or the reportId. */

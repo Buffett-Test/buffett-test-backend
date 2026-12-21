@@ -2,6 +2,7 @@ package com.buffetttest.evaluation;
 
 import java.time.DayOfWeek;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.time.ZoneId;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -26,28 +27,28 @@ class WeeklyEvaluationScheduler {
 	private final WeeklyEvaluationRunner runner;
 	private final WeeklyScreeningPlanner planner;
 	private final BatchRuns runs;
-	private final EvaluationFailureAlerts failures;
+	private final WeeklyRunAlerts failures;
 
 	WeeklyEvaluationScheduler(EvaluationBatchStore store, WeeklyEvaluationRunner runner, WeeklyScreeningPlanner planner) {
-		this(store, runner, planner, new BatchRuns(), EvaluationFailureAlerts.NONE);
+		this(store, runner, planner, new BatchRuns(), WeeklyRunAlerts.NONE);
 	}
 
 	/** The shared {@link BatchRuns} when the context has one (a recovery checks it), else this scheduler's own. */
 	@org.springframework.beans.factory.annotation.Autowired
 	WeeklyEvaluationScheduler(EvaluationBatchStore store, WeeklyEvaluationRunner runner, WeeklyScreeningPlanner planner,
 			org.springframework.beans.factory.ObjectProvider<BatchRuns> runs,
-			org.springframework.beans.factory.ObjectProvider<EvaluationFailureAlerts> failures) {
+			org.springframework.beans.factory.ObjectProvider<WeeklyRunAlerts> failures) {
 		this(store, runner, planner, runs.getIfAvailable(BatchRuns::new),
-				failures.getIfAvailable(() -> EvaluationFailureAlerts.NONE));
+				failures.getIfAvailable(() -> WeeklyRunAlerts.NONE));
 	}
 
 	WeeklyEvaluationScheduler(EvaluationBatchStore store, WeeklyEvaluationRunner runner, WeeklyScreeningPlanner planner,
 			BatchRuns runs) {
-		this(store, runner, planner, runs, EvaluationFailureAlerts.NONE);
+		this(store, runner, planner, runs, WeeklyRunAlerts.NONE);
 	}
 
 	WeeklyEvaluationScheduler(EvaluationBatchStore store, WeeklyEvaluationRunner runner, WeeklyScreeningPlanner planner,
-			BatchRuns runs, EvaluationFailureAlerts failures) {
+			BatchRuns runs, WeeklyRunAlerts failures) {
 		this.store = store;
 		this.runner = runner;
 		this.planner = planner;
@@ -99,19 +100,33 @@ class WeeklyEvaluationScheduler {
 		}
 	}
 
+	/** Whether the week has a staged plan: a week that has one but cannot be claimed was already run. */
+	boolean planned(WeeklyEvaluationWindow window) {
+		return store.hasWeeklyPlan(window);
+	}
+
 	void dispatch(WeeklyEvaluationPlan plan) {
 		dispatch(plan, plan.window().publicationCutoff().toInstant());
 	}
 
-	/** Runs the claimed plan, collecting Small and Large results by the given cutoff (decision record §45). */
+	/** Runs the claimed plan by the given cutoff, as the schedule does (decided at the cutoff by itself). */
 	void dispatch(WeeklyEvaluationPlan plan, Instant cutoff) {
+		dispatch(plan, cutoff, false);
+	}
+
+	/**
+	 * Runs the claimed plan, collecting Small and Large results by the given cutoff (decision record §45). A manual run
+	 * ({@code /admin/weekly/evaluate}) is published by the admin with {@code /publish}, which its finished alert says.
+	 */
+	void dispatch(WeeklyEvaluationPlan plan, Instant cutoff, boolean manual) {
 		String batchId = plan.batch().batchId();
 		// Marked as running so an admin recovery of the same batch waits for it (backend #50).
 		if (runs.start(batchId, BatchRuns.Kind.EVALUATION).isPresent()) {
 			log.warn("Weekly evaluation {} is already running here; not dispatched again", batchId);
 			return;
 		}
-		// What the run could not finish is told to the admin chat (EVALUATION_FAILED), in the background.
+		// The admin chat hears what the run could not finish (EVALUATION_FAILED) or that it finished
+		// (EVALUATION_FINISHED), in the background.
 		String stage = "SMALL";
 		String selectionId = null;
 		try {
@@ -151,7 +166,7 @@ class WeeklyEvaluationScheduler {
 				}
 			}
 			stage = null;
-			reportLarge(plan, selectionId, recorded, cutoff);
+			reportLarge(plan, selectionId, selection.get().entries(), recorded, cutoff, manual);
 		} catch (RuntimeException ex) {
 			// Claim stays recorded. A failed response can follow an accepted worker request.
 			log.error("Weekly evaluation {} stopped during dispatch ({})", batchId, ex.getClass().getSimpleName());
@@ -163,13 +178,22 @@ class WeeklyEvaluationScheduler {
 		}
 	}
 
-	/** The last selection of the run: FAILED or not recorded in time is told to the admin chat. */
-	private void reportLarge(WeeklyEvaluationPlan plan, String selectionId,
-			Optional<EvaluationBatchStore.TerminalResult> recorded, Instant cutoff) {
+	/**
+	 * The last selection of the run, told to the admin chat: FAILED or not recorded in time, or COMPLETED by the cutoff
+	 * with whether it passed the checks for publication. A result recorded after the cutoff is not used for this
+	 * week's decision, so it is not announced as finished.
+	 */
+	private void reportLarge(WeeklyEvaluationPlan plan, String selectionId, List<EvaluationBatch.SelectionEntry> entries,
+			Optional<EvaluationBatchStore.TerminalResult> recorded, Instant cutoff, boolean manual) {
 		if (recorded.isEmpty()) {
 			failures.largeNotRecorded(plan, selectionId, cutoff);
 		} else if ("FAILED".equals(recorded.get().status())) {
 			failures.largeFailed(plan, selectionId, recorded.get().error(), cutoff);
+		} else if ("COMPLETED".equals(recorded.get().status()) && !recorded.get().recordedAt().toInstant().isAfter(cutoff)) {
+			var attempt = store.selectionHistory(plan.batch().batchId(), cutoff.atOffset(ZoneOffset.UTC)).stream()
+					.filter(found -> selectionId.equals(found.selectionId())).findFirst();
+			failures.finished(plan, selectionId, entries, attempt.map(EvaluationBatchStore.SelectionAttempt::batchResult)
+					.orElse(null), attempt.map(found -> Boolean.TRUE.equals(found.publishable())).orElse(false), cutoff, manual);
 		}
 	}
 

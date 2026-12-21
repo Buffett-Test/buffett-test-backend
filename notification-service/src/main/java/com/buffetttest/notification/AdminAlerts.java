@@ -29,7 +29,7 @@ class AdminAlerts {
 	private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 	/** Alerts the evaluation service asks for; the Telegram ones and PUBLISHED are raised here. */
 	private static final Set<String> REQUESTED_KINDS = Set.of("PUBLICATION_HELD", "PUBLISHED_PARTIAL",
-			"DELIVERY_FAILED", "EVALUATION_FAILED", "RECOVERY_FINISHED");
+			"DELIVERY_FAILED", "EVALUATION_FAILED", "EVALUATION_FINISHED", "RECOVERY_FINISHED");
 	private static final Set<String> HOLD_REASONS = Set.of("NO_RESULT_BY_CUTOFF", "NOT_PUBLISHABLE", "NOT_VERIFIED");
 	private static final Set<String> FAILED_STAGES = Set.of("SMALL", "LARGE");
 
@@ -66,12 +66,16 @@ class AdminAlerts {
 			if (!reasonOk) {
 				throw PublicationRejected.invalidAlert("reason");
 			}
-			OffsetDateTime occurredAt = time(body.get("occurredAt"), "RECOVERY_FINISHED".equals(kind), clock);
+			OffsetDateTime occurredAt = time(body.get("occurredAt"),
+					"RECOVERY_FINISHED".equals(kind) || "EVALUATION_FINISHED".equals(kind), clock);
 			String selectionId = (String) body.get("selectionId");
 			String detail = (String) body.get("detail");
 			String hint = null;
 			if ("EVALUATION_FAILED".equals(kind)) {
 				hint = recoverHint(body, clock);
+			} else if ("EVALUATION_FINISHED".equals(kind)) {
+				detail = finishedDetail(body);
+				hint = finishedHint(body);
 			} else if ("RECOVERY_FINISHED".equals(kind)) {
 				detail = recoveryDetail(body, reason);
 			}
@@ -114,6 +118,44 @@ class AdminAlerts {
 				until = "(게시 결정 " + at.atZoneSameInstant(KST).format(MINUTE) + " 전까지)";
 			}
 			return "/recover " + sunday + " 로 실패·미평가 기업을 다시 평가하고 다시 선정할 수 있습니다" + until;
+		}
+
+		/** "평가를 마쳤습니다: 30곳 중 30곳, 선정 SELECTED, 게시 가능" (backend #57). */
+		private static String finishedDetail(Map<?, ?> body) {
+			if (!(body.get("evaluated") instanceof Number evaluated) || !(body.get("total") instanceof Number total)
+					|| !(body.get("publishable") instanceof Boolean publishable)) {
+				throw PublicationRejected.invalidAlert("evaluated, total and publishable are required");
+			}
+			Object batchResult = body.get("batchResult");
+			return "평가를 마쳤습니다: " + total + "곳 중 " + evaluated + "곳"
+					+ (batchResult instanceof String result ? ", 선정 " + result : "")
+					+ (publishable ? ", 게시 가능" : ", 게시 불가(검산을 통과하지 못함)");
+		}
+
+		/**
+		 * What comes next: a manual run is published with {@code /publish}, a scheduled one is decided by itself at the
+		 * cutoff. A result that cannot be published would be held (HELD) for good, so {@code /recover} is named first.
+		 */
+		private static String finishedHint(Map<?, ?> body) {
+			LocalDate sunday;
+			OffsetDateTime decisionAt;
+			try {
+				sunday = LocalDate.parse(String.valueOf(body.get("sunday")));
+				decisionAt = OffsetDateTime.parse(String.valueOf(body.get("decisionAt")));
+			} catch (DateTimeParseException ex) {
+				throw PublicationRejected.invalidAlert("sunday and decisionAt are required");
+			}
+			if (!(body.get("manual") instanceof Boolean manual)) {
+				throw PublicationRejected.invalidAlert("manual");
+			}
+			boolean publishable = Boolean.TRUE.equals(body.get("publishable"));
+			String at = decisionAt.atZoneSameInstant(KST).format(MINUTE);
+			if (manual) {
+				return publishable ? "/publish " + sunday + " 로 게시하세요"
+						: "/publish " + sunday + " 로 게시하면 보류(HELD)로 확정됩니다. /recover " + sunday + " 로 다시 돌릴 수 있습니다";
+			}
+			return publishable ? at + "에 자동 게시합니다"
+					: at + " 자동 결정 때 보류(HELD)로 확정됩니다. 그 전에 /recover " + sunday + " 로 다시 돌릴 수 있습니다";
 		}
 
 		/** The recovery outcome in words; the evaluated count goes to the admin chat only (decision record §47). */

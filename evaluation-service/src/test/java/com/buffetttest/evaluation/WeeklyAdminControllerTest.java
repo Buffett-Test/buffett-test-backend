@@ -31,7 +31,8 @@ class WeeklyAdminControllerTest {
 	private final WeeklyEvaluationScheduler scheduler = mock(WeeklyEvaluationScheduler.class);
 	private final WeeklyPublication publication = mock(WeeklyPublication.class);
 	private final List<Runnable> background = new ArrayList<>();
-	private final WeeklyAdminController controller = new WeeklyAdminController(scheduler, publication,
+	private final BatchRuns runs = new BatchRuns();
+	private final WeeklyAdminController controller = new WeeklyAdminController(scheduler, publication, runs,
 			Clock.fixed(NOW, ZoneOffset.UTC), background::add);
 
 	@Test
@@ -43,21 +44,54 @@ class WeeklyAdminControllerTest {
 		assertEquals(202, response.getStatusCode().value());
 		assertEquals(Map.of("batchId", "2026-W51", "asOf", "2026-12-19T09:00+09:00", "priceDate", "2026-12-18",
 				"companies", 2), response.getBody());
-		verify(scheduler, never()).dispatch(any(), any());
+		verify(scheduler, never()).dispatch(any(), any(), org.mockito.ArgumentMatchers.anyBoolean());
 		assertEquals(1, background.size());
 		background.getFirst().run();
-		// Manual runs collect until a day after the start, like Sunday 09:00 to Monday 09:00 (decision record §45).
-		verify(scheduler).dispatch(PLAN, NOW.plus(java.time.Duration.ofDays(1)));
+		// Manual runs collect until a day after the start, like Sunday 09:00 to Monday 09:00 (decision record §45),
+		// and are marked manual so the finished alert says to publish with /publish (backend #57).
+		verify(scheduler).dispatch(PLAN, NOW.plus(java.time.Duration.ofDays(1)), true);
 	}
 
 	@Test
-	void aWeekAlreadyRunOrWithoutTargetsIsNotStartedAgain() {
+	void aWeekAlreadyRunOrWithoutTargetsIsNotStartedAgainAndSaysWhich() {
 		when(scheduler.claimNow(eq(WINDOW), any())).thenReturn(Optional.empty());
+		when(scheduler.planned(WINDOW)).thenReturn(true);
 
-		var response = controller.evaluate(LocalDate.parse("2026-12-20"));
+		var claimed = controller.evaluate(LocalDate.parse("2026-12-20"));
+		assertEquals(409, claimed.getStatusCode().value());
+		assertEquals(Map.of("error", "ALREADY_CLAIMED"), claimed.getBody());
 
-		assertEquals(409, response.getStatusCode().value());
+		when(scheduler.planned(WINDOW)).thenReturn(false);
+		var none = controller.evaluate(LocalDate.parse("2026-12-20"));
+		assertEquals(409, none.getStatusCode().value());
+		assertEquals(Map.of("error", "NO_TARGETS"), none.getBody());
 		assertEquals(List.of(), background);
+	}
+
+	@Test
+	void aDateThatIsNotASundayIsRefusedWithACode() {
+		var evaluate = controller.evaluate(LocalDate.parse("2026-12-21"));
+		var publish = controller.publish(LocalDate.parse("2026-12-21"));
+
+		assertEquals(400, evaluate.getStatusCode().value());
+		assertEquals(Map.of("error", "INVALID_SUNDAY"), evaluate.getBody());
+		assertEquals(400, publish.getStatusCode().value());
+		assertEquals(Map.of("error", "INVALID_SUNDAY"), publish.getBody());
+		verify(scheduler, never()).claimNow(any(), any());
+		verify(publication, never()).publishNow(any(), any());
+	}
+
+	@Test
+	void publishIsRefusedWhileTheWeekIsEvaluatedOrRecoveredSoItIsNotHeldTooEarly() {
+		for (BatchRuns.Kind kind : BatchRuns.Kind.values()) {
+			runs.start("2026-W51", kind);
+			var response = controller.publish(LocalDate.parse("2026-12-20"));
+			runs.finish("2026-W51");
+
+			assertEquals(409, response.getStatusCode().value(), kind.name());
+			assertEquals(Map.of("error", "EVALUATION_RUNNING"), response.getBody());
+		}
+		verify(publication, never()).publishNow(any(), any());
 	}
 
 	@Test
@@ -74,6 +108,8 @@ class WeeklyAdminControllerTest {
 		assertEquals(true, response.getBody().get("delivered"));
 
 		when(publication.publishNow(WINDOW, NOW)).thenReturn(Optional.empty());
-		assertEquals(404, controller.publish(null).getStatusCode().value());
+		var missing = controller.publish(null);
+		assertEquals(404, missing.getStatusCode().value());
+		assertEquals(Map.of("error", "BATCH_NOT_FOUND"), missing.getBody());
 	}
 }

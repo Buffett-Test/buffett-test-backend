@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,30 +20,38 @@ import com.buffetttest.evaluation.EvaluationBatch.RunStatus;
 import com.buffetttest.evaluation.EvaluationBatch.SelectionEntry;
 
 /**
- * {@code EVALUATION_FAILED} to the admin chat (decision record §49, backend #50): what the weekly run could not finish
- * after its own retries, so the admin can ask for a recovery before the publication decision. Raised only by the
- * weekly run ({@link WeeklyEvaluationScheduler#dispatch}); the admin recovery reports with RECOVERY_FINISHED instead.
- * Sent in the background: the alert never delays the run or changes what it records.
+ * What the weekly run tells the admin chat (decision record §49, backend #50 and #57), for the scheduled run and the
+ * manual one ({@code /admin/weekly/evaluate}) alike:
+ * <ul>
+ * <li>{@code EVALUATION_FAILED}: what the run could not finish after its own retries, so the admin can ask for a
+ * recovery before the publication decision.</li>
+ * <li>{@code EVALUATION_FINISHED}: the last selection was recorded COMPLETED by the cutoff, with whether it can be
+ * published, so a manual run need not be watched with {@code /status}.</li>
+ * </ul>
+ * Raised only by the weekly run ({@link WeeklyEvaluationScheduler#dispatch}); the admin recovery reports with
+ * RECOVERY_FINISHED instead. Sent in the background, one after another in the order raised, so a run's
+ * EVALUATION_FAILED comes before its EVALUATION_FINISHED: the alerts never delay the run or change what it records.
  */
 @Component
-class EvaluationFailureAlerts {
+class WeeklyRunAlerts {
 
-	private static final Logger log = LoggerFactory.getLogger(EvaluationFailureAlerts.class);
+	private static final Logger log = LoggerFactory.getLogger(WeeklyRunAlerts.class);
 	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 
 	/** Sends nothing; for a scheduler built without the notification service. */
-	static final EvaluationFailureAlerts NONE = new EvaluationFailureAlerts(null, Clock.systemUTC(), task -> { });
+	static final WeeklyRunAlerts NONE = new WeeklyRunAlerts(null, Clock.systemUTC(), task -> { });
 
 	private final NotificationClient notification;
 	private final Clock clock;
 	private final Executor background;
 
 	@Autowired
-	EvaluationFailureAlerts(NotificationClient notification) {
-		this(notification, Clock.systemUTC(), task -> Thread.ofVirtual().name("evaluation-failed-alert").start(task));
+	WeeklyRunAlerts(NotificationClient notification) {
+		this(notification, Clock.systemUTC(),
+				Executors.newSingleThreadExecutor(Thread.ofVirtual().name("weekly-run-alert").factory()));
 	}
 
-	EvaluationFailureAlerts(NotificationClient notification, Clock clock, Executor background) {
+	WeeklyRunAlerts(NotificationClient notification, Clock clock, Executor background) {
 		this.notification = notification;
 		this.clock = clock;
 		this.background = background;
@@ -85,6 +94,30 @@ class EvaluationFailureAlerts {
 		send(plan, stage, selectionId, decisionAt, "평가가 중간에 멈췄습니다(" + ex.getClass().getSimpleName() + ")");
 	}
 
+	/**
+	 * EVALUATION_FINISHED: the run's last selection was recorded COMPLETED by its cutoff. {@code manual} tells the
+	 * admin to publish with {@code /publish}; a scheduled run is decided by itself at the cutoff.
+	 */
+	void finished(WeeklyEvaluationPlan plan, String selectionId, List<SelectionEntry> entries, String batchResult,
+			boolean publishable, Instant decisionAt, boolean manual) {
+		if (notification == null) {
+			return;
+		}
+		Map<String, Object> alert = new LinkedHashMap<>();
+		alert.put("kind", "EVALUATION_FINISHED");
+		alert.put("batchId", plan.batch().batchId());
+		alert.put("selectionId", selectionId);
+		alert.put("sunday", plan.window().evaluationSunday().toString());
+		alert.put("evaluated", (int) entries.stream().filter(entry -> entry.runStatus() == RunStatus.COMPLETED).count());
+		alert.put("total", entries.size());
+		alert.put("batchResult", batchResult);
+		alert.put("publishable", publishable);
+		alert.put("decisionAt", kst(decisionAt));
+		alert.put("manual", manual);
+		alert.put("occurredAt", kst(clock.instant()));
+		hand(plan, alert);
+	}
+
 	private void send(WeeklyEvaluationPlan plan, String stage, String selectionId, Instant decisionAt, String detail) {
 		if (notification == null) {
 			return;
@@ -98,10 +131,14 @@ class EvaluationFailureAlerts {
 		alert.put("occurredAt", kst(clock.instant()));
 		alert.put("sunday", plan.window().evaluationSunday().toString());
 		alert.put("decisionAt", kst(decisionAt));
+		hand(plan, alert);
+	}
+
+	private void hand(WeeklyEvaluationPlan plan, Map<String, Object> alert) {
 		try {
 			background.execute(() -> notification.alert(alert));
 		} catch (RuntimeException ex) {
-			log.error("EVALUATION_FAILED alert for {} was not started ({})", plan.batch().batchId(),
+			log.error("{} alert for {} was not started ({})", alert.get("kind"), plan.batch().batchId(),
 					ex.getClass().getSimpleName());
 		}
 	}
