@@ -53,18 +53,18 @@ class AdminBotPollerTest {
 		when(telegram.configured()).thenReturn(true);
 	}
 
-	private AdminBotPoller poller(boolean enabled, String users, AdminCommands commands) {
+	private AdminBotPoller poller(boolean enabled, String chat, AdminCommands commands) {
 		StaticListableBeanFactory beans = new StaticListableBeanFactory();
 		if (commands != null) {
 			beans.addBean("commands", commands);
 		}
 		return new AdminBotPoller(telegram, store, beans.getBeanProvider(AdminCommands.class), enabled,
-				String.valueOf(CHAT), users, Duration.ofSeconds(50), Duration.ofMinutes(5), BACKOFF,
+				chat, Duration.ofSeconds(50), Duration.ofMinutes(5), BACKOFF,
 				Clock.fixed(NOW, ZoneOffset.UTC), duration -> { });
 	}
 
 	private AdminBotPoller ready() {
-		AdminBotPoller poller = poller(true, ADMIN + ", 222", handled::add);
+		AdminBotPoller poller = poller(true, String.valueOf(CHAT), handled::add);
 		assertTrue(poller.prepare());
 		return poller;
 	}
@@ -87,9 +87,8 @@ class AdminBotPollerTest {
 	}
 
 	@Test
-	void withoutAListEveryMemberOfTheAdminChatMayGiveACommandButNoBotAndNoOtherChat() {
-		AdminBotPoller poller = poller(true, "", handled::add);
-		assertTrue(poller.prepare());
+	void everyMemberOfTheAdminChatMayGiveACommandButNoBotAndNoOtherChat() {
+		AdminBotPoller poller = ready();
 		JsonNode bot = update(23, CHAT, 444L, "/status", NOW);
 		((tools.jackson.databind.node.ObjectNode) bot.path("message").path("from")).put("is_bot", true);
 		deliver(update(20, CHAT, ADMIN, "/status", NOW), update(21, CHAT, 333L, "/help", NOW),
@@ -106,12 +105,11 @@ class AdminBotPollerTest {
 	}
 
 	@Test
-	void otherChatsUsersBotsAndNonTextUpdatesAreIgnoredWithoutAnAnswer() {
+	void otherChatsBotsAndNonTextUpdatesAreIgnoredWithoutAnAnswer() {
 		AdminBotPoller poller = ready();
 		JsonNode bot = update(15, CHAT, ADMIN, "/status", NOW);
 		((tools.jackson.databind.node.ObjectNode) bot.path("message").path("from")).put("is_bot", true);
 		deliver(update(11, -100999L, ADMIN, "/status", NOW), // another chat
-				update(12, CHAT, 333L, "/recover 2026-12-20", NOW), // a user not allowed
 				update(13, ADMIN, ADMIN, "/status", NOW), // the admin's private chat with the bot
 				json("{\"update_id\":14,\"message\":{\"date\":%d,\"chat\":{\"id\":%d},\"from\":{\"id\":%d},\"photo\":[]}}"
 						.formatted(NOW.getEpochSecond(), CHAT, ADMIN)), // no text
@@ -121,7 +119,7 @@ class AdminBotPollerTest {
 		poller.pollOnce();
 
 		assertTrue(handled.isEmpty());
-		assertEquals(6, store.taken.size());
+		assertEquals(5, store.taken.size());
 		assertTrue(store.taken.values().stream().allMatch(AdminBotUpdates.Outcome.IGNORED::equals));
 		verify(telegram, never()).send(anyString(), anyString());
 	}
@@ -185,7 +183,7 @@ class AdminBotPollerTest {
 	@Test
 	void aFailedCommandIsNotRunAgainAndTheNextOneStillRuns() {
 		List<Long> seen = new ArrayList<>();
-		AdminBotPoller poller = poller(true, String.valueOf(ADMIN), message -> {
+		AdminBotPoller poller = poller(true, String.valueOf(CHAT), message -> {
 			seen.add(message.updateId());
 			if (message.updateId() == 60) {
 				throw new IllegalStateException("evaluation service down");
@@ -223,13 +221,14 @@ class AdminBotPollerTest {
 
 	@Test
 	void pollingIsOffByDefaultAndStaysOffWithAMissingOrBrokenSetting() {
-		assertFalse(poller(false, String.valueOf(ADMIN), handled::add).prepare());
-		assertFalse(poller(true, "111,abc", handled::add).prepare());
-		assertFalse(poller(true, String.valueOf(ADMIN), null).prepare());
+		assertFalse(poller(false, String.valueOf(CHAT), handled::add).prepare());
+		assertFalse(poller(true, "", handled::add).prepare());
+		assertFalse(poller(true, "admins", handled::add).prepare());
+		assertFalse(poller(true, String.valueOf(CHAT), null).prepare());
 		when(telegram.configured()).thenReturn(false);
-		assertFalse(poller(true, String.valueOf(ADMIN), handled::add).prepare());
+		assertFalse(poller(true, String.valueOf(CHAT), handled::add).prepare());
 
-		AdminBotPoller off = poller(false, String.valueOf(ADMIN), handled::add);
+		AdminBotPoller off = poller(false, String.valueOf(CHAT), handled::add);
 		off.start();
 		assertFalse(off.isRunning());
 		verify(telegram, never()).getUpdates(any(), any());
@@ -241,7 +240,7 @@ class AdminBotPollerTest {
 			Thread.sleep(10); // a long poll that finds nothing
 			return new TelegramClient.Updates(List.of());
 		});
-		AdminBotPoller poller = poller(true, String.valueOf(ADMIN), handled::add);
+		AdminBotPoller poller = poller(true, String.valueOf(CHAT), handled::add);
 
 		poller.start();
 		assertTrue(poller.isRunning());
