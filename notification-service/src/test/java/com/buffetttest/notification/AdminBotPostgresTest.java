@@ -222,7 +222,7 @@ class AdminBotPostgresTest {
 		beans.addBean("commands", (AdminCommands) message -> runs.add(message.updateId()));
 		// A new store object on the same schema, as after a restart.
 		return new AdminBotPoller(telegram, new AdminBotUpdates(jdbc), beans.getBeanProvider(AdminCommands.class), true,
-				String.valueOf(CHAT), String.valueOf(ADMIN), Duration.ofSeconds(50), Duration.ofMinutes(5),
+				String.valueOf(CHAT), Duration.ofSeconds(50), Duration.ofMinutes(5),
 				new AdminBotPoller.Backoff(Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(5)),
 				Clock.fixed(NOW, ZoneOffset.UTC), duration -> { });
 	}

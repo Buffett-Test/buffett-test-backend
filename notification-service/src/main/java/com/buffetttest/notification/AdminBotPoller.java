@@ -5,12 +5,9 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.OptionalLong;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,9 +27,8 @@ import tools.jackson.databind.JsonNode;
  * running) runs it again. A command lost that way is checked with {@code /status} and sent again by the admin.
  * <p>
  * Only text messages in the admin chat ({@code telegram.admin-chat-id}) from a member who is not a bot reach
- * {@link AdminCommands}: the admin chat is private and holds only admins. {@code telegram.admin-user-ids}, when set,
- * narrows this to the listed members. Everything else is recorded as ignored and gets no
- * answer. A command older than {@code telegram.admin-bot.stale-after} (left while polling was off) is not run.
+ * {@link AdminCommands}: the admin chat is private and holds only admins, so every member may give a command. Everything
+ * else (another chat, a private chat with the bot, a bot) is recorded as ignored and gets no answer. A command older than {@code telegram.admin-bot.stale-after} (left while polling was off) is not run.
  */
 @Component
 class AdminBotPoller implements SmartLifecycle {
@@ -52,7 +48,6 @@ class AdminBotPoller implements SmartLifecycle {
 	private final ObjectProvider<AdminCommands> commands;
 	private final boolean enabled;
 	private final String adminChat;
-	private final String adminUsers;
 	private final Duration wait;
 	private final Duration staleAfter;
 	private final Backoff backoff;
@@ -63,30 +58,27 @@ class AdminBotPoller implements SmartLifecycle {
 	private volatile boolean running;
 	private OptionalLong offset = OptionalLong.empty();
 	private long chatId;
-	private Set<Long> userIds = Set.of();
 	private AdminCommands handler;
 
 	@Autowired
 	AdminBotPoller(TelegramClient telegram, AdminBotUpdates updates, ObjectProvider<AdminCommands> commands,
 			@Value("${telegram.admin-bot.polling-enabled:false}") boolean enabled,
 			@Value("${telegram.admin-chat-id:}") String adminChat,
-			@Value("${telegram.admin-user-ids:}") String adminUsers,
 			@Value("${telegram.admin-bot.wait:PT50S}") Duration wait,
 			@Value("${telegram.admin-bot.stale-after:PT5M}") Duration staleAfter) {
-		this(telegram, updates, commands, enabled, adminChat, adminUsers, wait, staleAfter,
+		this(telegram, updates, commands, enabled, adminChat, wait, staleAfter,
 				new Backoff(Duration.ofSeconds(5), Duration.ofSeconds(30), Duration.ofMinutes(5)), Clock.systemUTC(),
 				duration -> Thread.sleep(duration));
 	}
 
 	AdminBotPoller(TelegramClient telegram, AdminBotUpdates updates, ObjectProvider<AdminCommands> commands,
-			boolean enabled, String adminChat, String adminUsers, Duration wait, Duration staleAfter, Backoff backoff,
+			boolean enabled, String adminChat, Duration wait, Duration staleAfter, Backoff backoff,
 			Clock clock, Sleeper sleeper) {
 		this.telegram = telegram;
 		this.updates = updates;
 		this.commands = commands;
 		this.enabled = enabled;
 		this.adminChat = adminChat == null ? "" : adminChat.trim();
-		this.adminUsers = adminUsers == null ? "" : adminUsers.trim();
 		this.wait = wait;
 		this.staleAfter = staleAfter;
 		this.backoff = backoff;
@@ -111,10 +103,8 @@ class AdminBotPoller implements SmartLifecycle {
 		}
 		try {
 			chatId = Long.parseLong(adminChat);
-			userIds = Arrays.stream(adminUsers.split(",")).map(String::trim).filter(id -> !id.isEmpty())
-					.map(Long::valueOf).collect(Collectors.toUnmodifiableSet());
 		} catch (NumberFormatException ex) {
-			log.error("Admin bot polling is on but the admin chat or user IDs are not numbers: not polling");
+			log.error("Admin bot polling is on but the admin chat ID is not a number: not polling");
 			return false;
 		}
 		handler = commands.getIfAvailable();
@@ -133,8 +123,7 @@ class AdminBotPoller implements SmartLifecycle {
 		}
 		running = true;
 		thread = Thread.ofPlatform().name("admin-bot-poller").daemon().start(this::loop);
-		log.info("Admin bot polling started; commands from {}", userIds.isEmpty() ? "every member of the admin chat"
-				: userIds.size() + " listed member(s) of the admin chat");
+		log.info("Admin bot polling started; commands from every member of the admin chat");
 	}
 
 	@Override
@@ -242,16 +231,11 @@ class AdminBotPoller implements SmartLifecycle {
 		JsonNode chat = message.path("chat").path("id");
 		JsonNode from = message.path("from");
 		if (!chat.canConvertToLong() || chat.asLong() != chatId || !from.path("id").canConvertToLong()
-				|| from.path("is_bot").asBoolean(false) || !allowed(from.path("id").asLong())) {
+				|| from.path("is_bot").asBoolean(false)) {
 			return null;
 		}
 		return new AdminCommands.Message(update.path("update_id").asLong(), chatId, from.path("id").asLong(),
 				message.path("text").asString(), Instant.ofEpochSecond(message.path("date").asLong()));
-	}
-
-	/** Every member of the admin chat, or only the listed ones when telegram.admin-user-ids is set. */
-	private boolean allowed(long userId) {
-		return userIds.isEmpty() || userIds.contains(userId);
 	}
 
 	private static OptionalLong next(OptionalLong last) {

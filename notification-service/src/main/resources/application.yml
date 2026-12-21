@@ -18,7 +18,6 @@ telegram:
   # Separate admin chat for held, undelivered, failed and unknown publications (decision record §30).
   admin-chat-id: ${TELEGRAM_ADMIN_CHAT_ID:}
   # Admin-chat commands (backend #50): only these Telegram user IDs (comma-separated) may give them.
-  admin-user-ids: ${TELEGRAM_ADMIN_USER_IDS:}
   admin-bot:
     # getUpdates long polling. Off by default: only one process may poll a bot, so it is turned on on the home server only.
     polling-enabled: ${TELEGRAM_ADMIN_POLLING:false}
