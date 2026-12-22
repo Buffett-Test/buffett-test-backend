@@ -7,7 +7,6 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Map;
-import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -17,6 +16,7 @@ import org.springframework.stereotype.Component;
 import com.buffetttest.notification.Notice;
 import com.buffetttest.notification.RequestRejected;
 import com.buffetttest.notification.telegram.TelegramClient;
+import com.buffetttest.notification.telegram.TelegramFailure;
 
 /**
  * Admin alerts to the separate admin chat (decision record §30 "관리자 알림", widened by §49): the batch, the
@@ -30,16 +30,11 @@ public class AdminAlerts {
 	private static final Logger log = LoggerFactory.getLogger(AdminAlerts.class);
 	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 	private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
-	/** Alerts the evaluation service asks for; the Telegram ones and PUBLISHED are raised here. */
-	private static final Set<String> REQUESTED_KINDS = Set.of("PUBLICATION_HELD", "PUBLISHED_PARTIAL",
-			"DELIVERY_FAILED", "EVALUATION_FAILED", "EVALUATION_FINISHED", "RECOVERY_FINISHED");
-	private static final Set<String> HOLD_REASONS = Set.of("NO_RESULT_BY_CUTOFF", "NOT_PUBLISHABLE", "NOT_VERIFIED");
-	private static final Set<String> FAILED_STAGES = Set.of("SMALL", "LARGE");
 
-	public record Alert(String kind, String batchId, String selectionId, String reason, String detail, OffsetDateTime occurredAt,
+	public record Alert(AlertKind kind, String batchId, String selectionId, String reason, String detail, OffsetDateTime occurredAt,
 			String hint) {
 
-		Alert(String kind, String batchId, String selectionId, String reason, String detail, OffsetDateTime occurredAt) {
+		Alert(AlertKind kind, String batchId, String selectionId, String reason, String detail, OffsetDateTime occurredAt) {
 			this(kind, batchId, selectionId, reason, detail, occurredAt, null);
 		}
 
@@ -53,35 +48,27 @@ public class AdminAlerts {
 		 * {@code occurredAt} (the time it arrives is used) and with its own fields, from which the detail is written.
 		 */
 		public static Alert parse(Map<?, ?> body, Clock clock) {
-			if (body == null || !(body.get("kind") instanceof String kind) || !REQUESTED_KINDS.contains(kind)
-					|| !(body.get("batchId") instanceof String batchId) || batchId.isBlank()
+			AlertKind kind = body == null ? null : AlertKind.requested(body.get("kind"));
+			if (kind == null || !(body.get("batchId") instanceof String batchId) || batchId.isBlank()
 					|| !optionalText(body.get("selectionId")) || !optionalText(body.get("detail"))) {
 				throw RequestRejected.invalidAlert("kind and batchId are required");
 			}
 			Object reason = body.get("reason");
-			boolean reasonOk = switch (kind) {
-				// Set.of(...).contains(null) throws, so a missing reason is checked first.
-				case "PUBLICATION_HELD" -> reason != null && HOLD_REASONS.contains(reason);
-				case "EVALUATION_FAILED" -> reason != null && FAILED_STAGES.contains(reason);
-				case "RECOVERY_FINISHED" -> reason == null || "ALREADY_DECIDED".equals(reason);
-				default -> reason == null;
-			};
-			if (!reasonOk) {
+			if (!kind.accepts(reason)) {
 				throw RequestRejected.invalidAlert("reason");
 			}
-			OffsetDateTime occurredAt = time(body.get("occurredAt"),
-					"RECOVERY_FINISHED".equals(kind) || "EVALUATION_FINISHED".equals(kind), clock);
+			OffsetDateTime occurredAt = time(body.get("occurredAt"), kind.timeOptional(), clock);
 			String selectionId = (String) body.get("selectionId");
-			String detail = (String) body.get("detail");
-			String hint = null;
-			if ("EVALUATION_FAILED".equals(kind)) {
-				hint = recoverHint(body, clock);
-			} else if ("EVALUATION_FINISHED".equals(kind)) {
-				detail = finishedDetail(body);
-				hint = finishedHint(body);
-			} else if ("RECOVERY_FINISHED".equals(kind)) {
-				detail = recoveryDetail(body, reason);
-			}
+			String detail = switch (kind) {
+				case EVALUATION_FINISHED -> finishedDetail(body);
+				case RECOVERY_FINISHED -> recoveryDetail(body, reason);
+				default -> (String) body.get("detail");
+			};
+			String hint = switch (kind) {
+				case EVALUATION_FAILED -> recoverHint(body, clock);
+				case EVALUATION_FINISHED -> finishedHint(body);
+				default -> null;
+			};
 			return new Alert(kind, batchId, selectionId, (String) reason, detail, occurredAt, hint);
 		}
 
@@ -200,34 +187,34 @@ public class AdminAlerts {
 	}
 
 	/** Raised by this service when a channel post ends FAILED or UNKNOWN. */
-	public void publicationEnded(String selectionId, String status, String errorCode) {
-		boolean unknown = "UNKNOWN".equals(status);
-		String kind = unknown ? "TELEGRAM_UNKNOWN" : "TELEGRAM_FAILED";
-		String detail = switch (errorCode) {
-			case "TELEGRAM_RESPONSE_LOST" -> "텔레그램 응답을 받지 못해 게시 여부를 알 수 없습니다. 채널을 확인할 때까지 다시 게시하지 않습니다";
-			case "TELEGRAM_UNAVAILABLE" -> "텔레그램에 연결하지 못해 재시도 끝에 게시하지 못했습니다. 채널에는 올라가지 않았습니다";
-			default -> "텔레그램이 게시를 거절했습니다. 봇 토큰과 채널 권한을 확인하세요";
+	public void publicationEnded(String selectionId, TelegramFailure failure) {
+		boolean unknown = failure.mayBePosted();
+		AlertKind kind = unknown ? AlertKind.TELEGRAM_UNKNOWN : AlertKind.TELEGRAM_FAILED;
+		String detail = switch (failure) {
+			case RESPONSE_LOST -> "텔레그램 응답을 받지 못해 게시 여부를 알 수 없습니다. 채널을 확인할 때까지 다시 게시하지 않습니다";
+			case UNAVAILABLE -> "텔레그램에 연결하지 못해 재시도 끝에 게시하지 못했습니다. 채널에는 올라가지 않았습니다";
+			case REJECTED -> "텔레그램이 게시를 거절했습니다. 봇 토큰과 채널 권한을 확인하세요";
 		};
 		String hint = unknown ? "채널에 이 글이 없음을 확인한 뒤에만 /resend " + selectionId + " 로 다시 보내세요"
 				: "원인을 확인한 뒤 /resend " + selectionId + " 로 다시 보낼 수 있습니다";
-		send(new Alert(kind, null, selectionId, errorCode, detail, OffsetDateTime.now(clock), hint));
+		send(new Alert(kind, null, selectionId, failure.code(), detail, OffsetDateTime.now(clock), hint));
 	}
+
+	/** What was posted, as far as the alert tells it. */
+	public record Posted(String kind, int candidates, OffsetDateTime asOf) {}
 
 	/**
 	 * Raised once a channel post is POSTED, by the first post or by an admin resend ({@code resendNo}, else null). A
 	 * selection is POSTED at most once, so this is sent at most once per selection. Whether the batch was PARTIAL is
 	 * told by the evaluation service's own PUBLISHED_PARTIAL.
 	 */
-	/** What was posted, as far as the alert tells it. */
-	public record Posted(String kind, int candidates, OffsetDateTime asOf) {}
-
 	public void published(String selectionId, Posted summary, Integer resendNo) {
 		String what = summary == null ? "채널에 게시했습니다"
 				: ("NO_CANDIDATES".equals(summary.kind()) ? "신규 관찰 후보 없음 공지를 채널에 게시했습니다"
 						: "후보 " + summary.candidates() + "곳을 채널에 게시했습니다")
 						+ (summary.asOf() == null ? "" : " (" + summary.asOf().atZoneSameInstant(KST).toLocalDate() + " 기준)");
 		String detail = resendNo == null ? what : what + ". 관리자 재게시 " + resendNo + "회차";
-		send(new Alert("PUBLISHED", null, selectionId, null, detail, OffsetDateTime.now(clock)));
+		send(new Alert(AlertKind.PUBLISHED, null, selectionId, null, detail, OffsetDateTime.now(clock)));
 	}
 
 	public void send(Alert alert) {

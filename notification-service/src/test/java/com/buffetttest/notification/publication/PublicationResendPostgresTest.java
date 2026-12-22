@@ -170,6 +170,20 @@ class PublicationResendPostgresTest {
 	}
 
 	@Test
+	void aResendBeingSentReadsAsAPostInProgressAndBlocksAnother() {
+		firstPost(new TelegramClient.Rejected(403));
+		jdbc.sql("""
+				INSERT INTO publication_resend (selection_id, resend_no, confirmed_not_posted, requested_at, status)
+				VALUES (:s, 1, false, now(), 'SENDING')""").param("s", SELECTION).update();
+
+		var status = publications.status(SELECTION).orElseThrow();
+
+		assertEquals("ACCEPTED", status.status());
+		assertEquals(null, status.error(), "the first post's failure is no longer the state");
+		assertRejected("PUBLICATION_IN_PROGRESS", 409, () -> resends.resend(SELECTION, false));
+	}
+
+	@Test
 	void aResendLeftSendingByARestartBecomesUnknownAndIsNeverRewrittenOrDeleted() {
 		firstPost(new TelegramClient.Rejected(403));
 		// The process stopped after recording the resend, before Telegram answered.

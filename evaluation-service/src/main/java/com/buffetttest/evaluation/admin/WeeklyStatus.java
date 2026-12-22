@@ -73,7 +73,7 @@ class WeeklyStatus {
 		}).toList());
 		body.put("publication", decision.map(WeeklyStatus::publication).orElse(null));
 		body.put("notification", null);
-		decision.filter(d -> d.selectionId() != null && !"HELD".equals(d.decision())).ifPresent(d -> {
+		decision.filter(d -> d.selectionId() != null && !d.held()).ifPresent(d -> {
 			try {
 				body.put("notification", notification.publicationStatus(d.selectionId()).map(WeeklyStatus::post).orElse(null));
 			} catch (RuntimeException ex) {

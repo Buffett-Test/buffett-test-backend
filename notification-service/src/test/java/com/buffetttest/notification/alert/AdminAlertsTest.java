@@ -51,11 +51,11 @@ class AdminAlertsTest {
 		Map<String, Object> deliveryFailed = example("notification-admin-alert");
 		deliveryFailed.put("kind", "DELIVERY_FAILED");
 		deliveryFailed.put("reason", null);
-		assertEquals("DELIVERY_FAILED", AdminAlerts.Alert.parse(deliveryFailed).kind());
+		assertEquals(AlertKind.DELIVERY_FAILED, AdminAlerts.Alert.parse(deliveryFailed).kind());
 		Map<String, Object> partial = example("notification-admin-alert");
 		partial.put("kind", "PUBLISHED_PARTIAL");
 		partial.put("reason", null);
-		assertEquals("PUBLISHED_PARTIAL", AdminAlerts.Alert.parse(partial).kind());
+		assertEquals(AlertKind.PUBLISHED_PARTIAL, AdminAlerts.Alert.parse(partial).kind());
 		Map<String, Object> heldWithoutReason = example("notification-admin-alert");
 		heldWithoutReason.put("reason", null);
 		assertThrows(RequestRejected.class, () -> AdminAlerts.Alert.parse(heldWithoutReason), "400, not 500");

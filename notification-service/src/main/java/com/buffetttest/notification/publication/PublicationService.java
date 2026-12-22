@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import com.buffetttest.notification.RequestRejected;
 import com.buffetttest.notification.alert.AdminAlerts;
 import com.buffetttest.notification.telegram.TelegramClient;
+import com.buffetttest.notification.telegram.TelegramFailure;
 
 /**
  * Channel posts (decision record §30): one per selectionId; a repeated request returns the existing state and never
@@ -39,10 +40,10 @@ class PublicationService {
 	static final int MAX_RETRIES = 3;
 	static final Duration RETRY_WINDOW = Duration.ofMinutes(5);
 	private static final Duration FIRST_RECONNECT = Duration.ofSeconds(30);
-	private static final Map<String, String> ERROR_MESSAGES = Map.of(
-			"TELEGRAM_REJECTED", "텔레그램이 게시 요청을 거절했습니다",
-			"TELEGRAM_UNAVAILABLE", "텔레그램에 연결하지 못해 게시하지 못했습니다",
-			"TELEGRAM_RESPONSE_LOST", "텔레그램 응답을 받지 못해 게시 여부를 알 수 없습니다. 관리자가 채널을 확인할 때까지 다시 게시하지 않습니다");
+	private static final Map<TelegramFailure, String> ERROR_MESSAGES = Map.of(
+			TelegramFailure.REJECTED, "텔레그램이 게시 요청을 거절했습니다",
+			TelegramFailure.UNAVAILABLE, "텔레그램에 연결하지 못해 게시하지 못했습니다",
+			TelegramFailure.RESPONSE_LOST, "텔레그램 응답을 받지 못해 게시 여부를 알 수 없습니다. 관리자가 채널을 확인할 때까지 다시 게시하지 않습니다");
 
 	/** Answer of {@code POST /v1/publications}. */
 	record Accepted(String selectionId, String status) {}
@@ -97,13 +98,13 @@ class PublicationService {
 	Optional<Status> status(String selectionId) {
 		return store.find(selectionId).map(row -> {
 			var resend = store.latestResend(selectionId);
-			String status = resend.map(PublicationStore.Resend::status).orElse(row.status());
+			PostState state = resend.map(PublicationStore.Resend::status).orElse(row.status());
 			OffsetDateTime postedAt = resend.isPresent() ? resend.get().postedAt() : row.postedAt();
-			String errorCode = resend.isPresent() ? resend.get().errorCode() : row.errorCode();
-			return new Status(row.selectionId(), "SENDING".equals(status) ? "ACCEPTED" : status,
+			TelegramFailure failure = resend.isPresent() ? resend.get().failure() : row.failure();
+			return new Status(row.selectionId(), state.answered(),
 					postedAt == null ? null
 							: postedAt.atZoneSameInstant(KST).toOffsetDateTime().format(DateTimeFormatter.ISO_OFFSET_DATE_TIME),
-					row.attempts(), errorCode == null ? null : new Error(errorCode, ERROR_MESSAGES.get(errorCode)),
+					row.attempts(), failure == null ? null : new Error(failure.code(), ERROR_MESSAGES.get(failure)),
 					resend.map(PublicationStore.Resend::count).orElse(0));
 		});
 	}
@@ -138,15 +139,15 @@ class PublicationService {
 				log.info("Publication {} posted (attempt {})", row.selectionId(), row.attempts());
 				announcePosted(row.selectionId(), null);
 			}
-			case TelegramClient.Rejected rejected -> end(row.selectionId(), "FAILED", "TELEGRAM_REJECTED", now,
+			case TelegramClient.Rejected rejected -> end(row.selectionId(), TelegramFailure.REJECTED, now,
 					"rejected with HTTP " + rejected.httpStatus());
-			case TelegramClient.Lost lost -> end(row.selectionId(), "UNKNOWN", "TELEGRAM_RESPONSE_LOST", now, lost.reason());
+			case TelegramClient.Lost lost -> end(row.selectionId(), TelegramFailure.RESPONSE_LOST, now, lost.reason());
 			case TelegramClient.Retry retry -> {
 				int retriesUsed = row.attempts() - 1;
 				Duration wait = retry.after().isZero() ? FIRST_RECONNECT.multipliedBy(1L << retriesUsed) : retry.after();
 				OffsetDateTime next = now.plus(wait);
 				if (retriesUsed >= MAX_RETRIES || next.isAfter(row.firstAttemptAt().plus(RETRY_WINDOW))) {
-					end(row.selectionId(), "FAILED", "TELEGRAM_UNAVAILABLE", now, "no post after " + row.attempts() + " attempts");
+					end(row.selectionId(), TelegramFailure.UNAVAILABLE, now, "no post after " + row.attempts() + " attempts");
 				} else {
 					store.retryAt(row.selectionId(), next);
 					log.warn("Publication {} not sent (attempt {}); retrying at {}", row.selectionId(), row.attempts(), next);
@@ -166,11 +167,11 @@ class PublicationService {
 		}
 		for (String selectionId : store.markInterruptedUnknown(now())) {
 			log.error("Publication {} was being sent when the service stopped; marked UNKNOWN", selectionId);
-			alerts.publicationEnded(selectionId, "UNKNOWN", "TELEGRAM_RESPONSE_LOST");
+			alerts.publicationEnded(selectionId, TelegramFailure.RESPONSE_LOST);
 		}
 		for (String selectionId : store.markInterruptedResendsUnknown(now())) {
 			log.error("A resend of {} was being sent when the service stopped; marked UNKNOWN", selectionId);
-			alerts.publicationEnded(selectionId, "UNKNOWN", "TELEGRAM_RESPONSE_LOST");
+			alerts.publicationEnded(selectionId, TelegramFailure.RESPONSE_LOST);
 		}
 		recovered = true;
 	}
@@ -189,15 +190,14 @@ class PublicationService {
 		}
 	}
 
-	private void end(String selectionId, String status, String errorCode, OffsetDateTime now, String reason) {
-		if ("UNKNOWN".equals(status)) {
-			store.unknown(selectionId, now);
+	private void end(String selectionId, TelegramFailure failure, OffsetDateTime now, String reason) {
+		store.ended(selectionId, failure, now);
+		if (failure.mayBePosted()) {
 			log.error("Publication {} UNKNOWN ({}); not resent until an admin checks the channel", selectionId, reason);
 		} else {
-			store.failed(selectionId, errorCode, now);
-			log.error("Publication {} FAILED {} ({})", selectionId, errorCode, reason);
+			log.error("Publication {} FAILED {} ({})", selectionId, failure.code(), reason);
 		}
-		alerts.publicationEnded(selectionId, status, errorCode);
+		alerts.publicationEnded(selectionId, failure);
 	}
 
 	private OffsetDateTime now() {

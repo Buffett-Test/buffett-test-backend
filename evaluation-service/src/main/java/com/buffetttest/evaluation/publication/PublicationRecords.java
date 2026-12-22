@@ -30,8 +30,13 @@ public class PublicationRecords {
 			Map<String, Object> request, OffsetDateTime decidedAt, OffsetDateTime deliveredAt,
 			OffsetDateTime deliveryFailedAt) {
 
+		/** Nothing goes to the channel, for good. */
+		public boolean held() {
+			return "HELD".equals(decision);
+		}
+
 		boolean handOverOpen() {
-			return !"HELD".equals(decision) && deliveredAt == null && deliveryFailedAt == null;
+			return !held() && deliveredAt == null && deliveryFailedAt == null;
 		}
 	}
 
@@ -51,7 +56,7 @@ public class PublicationRecords {
 				""").param("batch", decision.batchId()).param("decision", decision.decision())
 				.param("selection", decision.selectionId(), Types.VARCHAR)
 				.param("reason", decision.holdReason(), Types.VARCHAR)
-				.param("issues", "HELD".equals(decision.decision()) ? json.writeValueAsString(decision.holdIssues()) : null,
+				.param("issues", decision.held() ? json.writeValueAsString(decision.holdIssues()) : null,
 						Types.VARCHAR)
 				.param("request", decision.request() == null ? null : json.writeValueAsString(decision.request()), Types.VARCHAR)
 				.param("decidedAt", decision.decidedAt()).update() == 1;
