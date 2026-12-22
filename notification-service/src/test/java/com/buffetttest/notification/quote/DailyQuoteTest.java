@@ -40,7 +40,7 @@ class DailyQuoteTest {
 	private static final String CHANNEL = "-100channel";
 	private static final ZoneId KST = ZoneId.of("Asia/Seoul");
 	private static final LocalDate MONDAY = LocalDate.of(2026, 12, 28);
-	private static final List<Quote> TEN = quotes(10);
+	private static final List<Quote> ENOUGH = quotes(30);
 
 	private final TelegramClient telegram = mock(TelegramClient.class);
 
@@ -65,26 +65,24 @@ class DailyQuoteTest {
 	@Test
 	void thePostIsTheQuoteItsAuthorAndSourceWithoutTheNotice() {
 		Quote quote = new Quote("시험 문장", "시험 인물", "시험 책(2000)");
-
-		service(List.of(quote), CHANNEL).send();
-
-		verify(telegram).sendSilently(CHANNEL, "오늘의 명언\n\n\"시험 문장\"\n— 시험 인물, 시험 책(2000)");
+		assertEquals("오늘의 명언\n\n\"시험 문장\"\n— 시험 인물, 시험 책(2000)", quote.message());
 		assertFalse(quote.message().contains(Notice.TEXT));
 	}
 
 	@Test
 	void theQuoteFollowsTheSeoulDate() {
 		// 08:55 on Monday in Seoul is still Sunday in UTC.
-		service(TEN, CHANNEL).send();
-		verify(telegram).sendSilently(CHANNEL, DailyQuote.pick(TEN, MONDAY).message());
+		service(ENOUGH, CHANNEL).send();
+		verify(telegram).sendSilently(CHANNEL, DailyQuote.pick(ENOUGH, MONDAY).message());
 	}
 
 	@Test
-	void nothingIsSentWithoutQuotesATokenOrAChannel() {
+	void nothingIsSentWithoutEnoughQuotesATokenOrAChannel() {
 		service(List.of(), CHANNEL).send();
-		service(TEN, " ").send();
+		service(quotes(29), CHANNEL).send();
+		service(ENOUGH, " ").send();
 		when(telegram.configured()).thenReturn(false);
-		service(TEN, CHANNEL).send();
+		service(ENOUGH, CHANNEL).send();
 		verify(telegram, never()).sendSilently(any(), any());
 	}
 
@@ -95,7 +93,7 @@ class DailyQuoteTest {
 			TelegramClient failing = mock(TelegramClient.class);
 			when(failing.configured()).thenReturn(true);
 			when(failing.sendSilently(anyString(), anyString())).thenReturn(result);
-			assertDoesNotThrow(new DailyQuote(failing, CHANNEL, mondayMorning(), () -> TEN)::send);
+			assertDoesNotThrow(new DailyQuote(failing, CHANNEL, mondayMorning(), () -> ENOUGH)::send);
 			verify(failing, times(1)).sendSilently(anyString(), anyString());
 		}
 	}
@@ -132,19 +130,6 @@ class DailyQuoteTest {
 		List<Quote> sent = weekdays(size * 3).stream().map(day -> DailyQuote.pick(quotes, day)).toList();
 		assertNotEquals(sent.subList(0, size), sent.subList(size, 2 * size));
 		assertNotEquals(quotes, sent.subList(0, size));
-	}
-
-	/** Guards the file people edit by hand: a broken entry fails here, not on a weekday morning. */
-	@Test
-	void theBundledQuotesAreReadableCompleteAndUnique() {
-		List<Quote> bundled = DailyQuote.bundled();
-		for (Quote quote : bundled) {
-			for (String field : new String[] {quote.text(), quote.author(), quote.source()}) {
-				assertTrue(field != null && !field.isBlank() && field.equals(field.strip()), quote.toString());
-			}
-			assertTrue(quote.message().length() <= 1000, quote.toString());
-		}
-		assertEquals(bundled.size(), bundled.stream().map(Quote::text).distinct().count());
 	}
 
 	private DailyQuote service(List<Quote> quotes, String channel) {

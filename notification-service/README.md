@@ -36,7 +36,8 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 
 평일 08:55(KST)에 채널로 명언을 하나 보낸다(결정 기록 57절). 알림음과 고정 고지 문구가 없고, 게시 기록(`publication`)에 남기지 않는다.
 
-- **목록**: `src/main/resources/quotes.json`. `[{"text": "문장", "author": "인물", "source": "출처(연도)"}]` 형식이고, 비어 있으면 보내지 않는다. 원문을 확인한 문장만 넣는다. 특정 종목을 언급하거나 매수·매도를 부추기는 문장은 넣지 않는다.
+- **목록(V5 `daily_quote`)**: 유명한 명언 후보 100개의 인물·출처·위치·링크·요지다. `text`(발송할 번역문)를 채운 행만 보내고, 30개가 되기 전에는 아무것도 보내지 않는다. `gist`는 풀어 쓴 요지라 보내지 않는다.
+- **문장 채우기**: `url`에서 `search_phrase`를 찾아 원문을 확인하고 `UPDATE notification.daily_quote SET text = '번역문' WHERE id = 1;`처럼 넣는다. 재배포는 필요 없다. `source_checked`가 거짓인 행은 원문을 확인해 참으로 바꾸고 출처·위치를 고친 뒤에만 `text`를 넣을 수 있다. 특정 종목을 언급하거나 매수·매도를 부추기는 문장은 넣지 않는다.
 - **순서**: 평일 수로 계산해 한 바퀴에 모두 한 번씩 나온다. 바퀴마다 순서를 다시 섞되, 같은 명언은 목록 절반만큼의 평일이 지나야 다시 나온다. 목록을 고치면 순서도 바뀐다.
 - **실패**: 다시 보내지 않고 로그만 남긴다. 08:55에 서비스가 꺼져 있던 날도 건너뛴다. 봇 토큰이나 채널이 비어 있으면 보내지 않는다.
 
@@ -97,13 +98,14 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 | `notification.publication` | 채널 게시·재게시 API와 기록 |
 | `notification.alert` | 관리자 알림 API(`/v1/admin-alerts`)와 발송 |
 | `notification.adminbot` | 관리자 채팅 명령(`AdminBot` 명령 해석·확인 절차, `AdminReplies` 답장 문구) |
+| `notification.quote` | 오늘의 명언 발송과 후보 목록 |
 | `notification.telegram` | 텔레그램 Bot API |
 
-의존은 `publication → alert → telegram`, `adminbot → telegram`, 모두 → `notification` 한 방향이다.
+의존은 `publication → alert → telegram`, `adminbot → telegram`, `quote → telegram`, 모두 → `notification` 한 방향이다.
 
 ## 검증 진입점
 
-Backend 루트에서 `.\gradlew.bat :notification-service:test :notification-service:bootJar`를 사용한다. 텔레그램은 테스트 대역(루프백 HTTP 서버, Mockito)이며 실제 채널로 보내지 않는다. DB 테스트(`PublicationServicePostgresTest`)는 평가 서비스와 같은 격리 DB `buffett_b02_test`와 `B02_TEST_JDBC_*`를 쓴다(준비 방법은 `evaluation-service/README.md`의 "PostgreSQL 이력 테스트 준비"). 환경 변수가 없으면 건너뛴다. `build/test-results/test/TEST-com.buffetttest.notification.publication.PublicationServicePostgresTest.xml`의 `tests="17" skipped="0" failures="0"`로 실행 여부를 확인한다.
+Backend 루트에서 `.\gradlew.bat :notification-service:test :notification-service:bootJar`를 사용한다. 텔레그램은 테스트 대역(루프백 HTTP 서버, Mockito)이며 실제 채널로 보내지 않는다. DB 테스트(`*PostgresTest`)는 평가 서비스와 같은 격리 DB `buffett_b02_test`와 `B02_TEST_JDBC_*`를 쓴다(준비 방법은 `evaluation-service/README.md`의 "PostgreSQL 이력 테스트 준비"). 환경 변수가 없으면 건너뛴다. `build/test-results/test/TEST-com.buffetttest.notification.publication.PublicationServicePostgresTest.xml`의 `tests="17" skipped="0" failures="0"`로 실행 여부를 확인한다.
 
 ### 검증 (2026-12-13, 기준 ed5f78d + 작업 트리)
 

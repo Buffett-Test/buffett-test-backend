@@ -1,8 +1,5 @@
 package com.buffetttest.notification.quote;
 
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.UncheckedIOException;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -18,13 +15,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
-import tools.jackson.core.type.TypeReference;
-import tools.jackson.databind.json.JsonMapper;
 import com.buffetttest.notification.telegram.TelegramClient;
 
 /**
- * One value investor's quote to the channel on weekday mornings, without a sound (decision record §57). Nothing is
- * stored: the date alone decides the quote. A send that fails is logged and that day is skipped.
+ * One value investor's quote to the channel on weekday mornings, without a sound (decision record §57). No send is
+ * recorded: the date alone decides the quote. A send that fails is logged and that day is skipped.
  */
 @Component
 class DailyQuote {
@@ -34,14 +29,17 @@ class DailyQuote {
 	/** A Monday, so that days since then divide into weeks. */
 	private static final LocalDate FIRST_MONDAY = LocalDate.of(2026, 1, 5);
 
+	/** Six weeks. With fewer the same quotes would come back too soon, so nothing is sent yet. */
+	static final int MIN_QUOTES = 30;
+
 	private final TelegramClient telegram;
 	private final String chatId;
 	private final Clock clock;
 	private final Supplier<List<Quote>> quotes;
 
 	@Autowired
-	DailyQuote(TelegramClient telegram, @Value("${telegram.channel-id:}") String chatId) {
-		this(telegram, chatId, Clock.systemUTC(), DailyQuote::bundled);
+	DailyQuote(TelegramClient telegram, @Value("${telegram.channel-id:}") String chatId, QuoteStore store) {
+		this(telegram, chatId, Clock.systemUTC(), store::ready);
 	}
 
 	DailyQuote(TelegramClient telegram, String chatId, Clock clock, Supplier<List<Quote>> quotes) {
@@ -54,8 +52,8 @@ class DailyQuote {
 	@Scheduled(cron = "0 55 8 * * MON-FRI", zone = KST)
 	void send() {
 		List<Quote> all = quotes.get();
-		if (all.isEmpty() || !telegram.configured() || chatId.isEmpty()) {
-			log.info("Daily quote not sent: no quotes, bot token or channel");
+		if (all.size() < MIN_QUOTES || !telegram.configured() || chatId.isEmpty()) {
+			log.info("Daily quote not sent: {} of {} quotes ready, or no bot token or channel", all.size(), MIN_QUOTES);
 			return;
 		}
 		TelegramClient.Result result = telegram.sendSilently(chatId,
@@ -86,14 +84,5 @@ class DailyQuote {
 		long days = weekday.toEpochDay() - FIRST_MONDAY.toEpochDay();
 		long weekdays = Math.floorDiv(days, 7L) * 5 + Math.floorMod(days, 7L);
 		return order(all, Math.floorDiv(weekdays, (long) all.size())).get((int) Math.floorMod(weekdays, (long) all.size()));
-	}
-
-	/** Read when needed, so an unreadable file costs a quote and never the start of the service. */
-	static List<Quote> bundled() {
-		try (InputStream file = DailyQuote.class.getResourceAsStream("/quotes.json")) {
-			return JsonMapper.builder().build().readValue(file, new TypeReference<>() {});
-		} catch (IOException ex) {
-			throw new UncheckedIOException(ex);
-		}
 	}
 }
