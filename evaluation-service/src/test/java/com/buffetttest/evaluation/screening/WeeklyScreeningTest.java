@@ -156,6 +156,23 @@ class WeeklyScreeningTest {
 	}
 
 	@Test
+	void aLossMakerWithTwoProfitableQuartersStaysInImprovementAsATurnaround() {
+		Result result = select(List.of(
+				company("ONE-QUARTER", "21", "GENERAL", Map.of("OPERATING_INCOME", -1.0, "PROFITABLE_QUARTERS_4Q", 1.0)),
+				company("TWO-QUARTERS", "21", "GENERAL", Map.of("OPERATING_INCOME", -1.0, "PROFITABLE_QUARTERS_4Q", 2.0)),
+				company("PROFIT", "21", "GENERAL", Map.of("PROFITABLE_QUARTERS_4Q", 1.0))), List.of(), List.of());
+
+		assertEquals(Map.of("ONE-QUARTER", List.of("GUARD:LOSS_WITHOUT_TURNAROUND")),
+				result.perspectiveExclusions().get(Perspective.IMPROVEMENT));
+		assertEquals(List.of("PROFIT", "TWO-QUARTERS"), ranked(result, Perspective.IMPROVEMENT).stream().sorted().toList());
+		assertEquals(List.of("TURNAROUND"), flagsOf(result, Perspective.IMPROVEMENT, "TWO-QUARTERS"));
+		assertEquals(List.of(), flagsOf(result, Perspective.IMPROVEMENT, "PROFIT"));
+		// The last four quarters are still a loss, so it is not undervalued.
+		assertEquals(List.of("GUARD:OPERATING_LOSS_TTM"),
+				result.perspectiveExclusions().get(Perspective.VALUE).get("TWO-QUARTERS"));
+	}
+
+	@Test
 	void growthCorrectionWeighsRevenueGrowthAndImprovedQuartersEqually() {
 		Result result = select(List.of(
 				company("X-REVENUE", "21", "GENERAL", Map.of("REVENUE_GROWTH_YOY", 0.4, "IMPROVED_QUARTERS_4Q", 1.0)),
