@@ -19,8 +19,8 @@ public final class Industry {
 	/** 화학(20) 안이지만 사이클이 아닌 세제·화장품·생활용품(2042) */
 	private static final String NOT_CYCLICAL = "2042";
 
-	/** 증권이 주력인 금융지주: 업종코드(64992)로는 은행 지주와 구분되지 않아 종목코드로 둔다. 한국금융지주(한국투자증권) */
-	private static final Set<String> CAPITAL_MARKETS_HOLDINGS = Set.of("071050");
+	/** 업종코드로는 증권이 주력인지 알 수 없어 종목코드로 두는 회사: 한국금융지주(한국투자증권), 다우기술·다우데이타(키움증권을 연결) */
+	private static final Set<String> CAPITAL_MARKETS_STOCKS = Set.of("071050", "023590", "032190");
 
 	private Industry() {}
 
@@ -37,11 +37,14 @@ public final class Industry {
 		if (div == null) {
 			return null;
 		}
+		if (CAPITAL_MARKETS_STOCKS.contains(stockCode)) {
+			return "CAPITAL_MARKETS";
+		}
 		if (code.startsWith("64992") && !name.contains("금융")) {
 			return "HOLDING";
 		}
 		if (List.of("64", "65", "66").contains(div)) {
-			return code.startsWith("661") || code.equals("649") || CAPITAL_MARKETS_HOLDINGS.contains(stockCode) ? "CAPITAL_MARKETS" : "BANK_INSURANCE";
+			return code.startsWith("661") || code.equals("649") ? "CAPITAL_MARKETS" : "BANK_INSURANCE";
 		}
 		return !code.startsWith(NOT_CYCLICAL) && CYCLICAL.stream().anyMatch(code::startsWith) ? "CYCLICAL" : "GENERAL";
 	}
