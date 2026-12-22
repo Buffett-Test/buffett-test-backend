@@ -66,6 +66,7 @@ public class ValuationController {
 	 */
 	@GetMapping("/v1/screening-metrics")
 	Map<String, Object> screening(@RequestParam("priceDate") String requested, @RequestParam OffsetDateTime asOf) {
+		long started = System.nanoTime();
 		String priceDate = krx.tradingDay(requested);
 		LocalDate trade = LocalDate.parse(priceDate, YMD);
 		List<Map<String, Object>> companies = new ArrayList<>(), failed = new ArrayList<>();
@@ -109,6 +110,9 @@ public class ValuationController {
 				failed.add(obj("companyId", c.get("stockCode"), "name", c.get("name"), "reason", "처리 오류: " + e));
 			}
 		}
+		// 주간 평가 요청은 이 계산이 끝나야 응답한다(2026-12-21 W51 요청은 선별까지 약 81초): 이 계산의 몫을 남긴다
+		log.info("Screening metrics {}: companies={}, failed={}, took={}ms", priceDate, companies.size(), failed.size(),
+				(System.nanoTime() - started) / 1_000_000);
 		return obj("priceDate", trade.toString(), "asOf", asOf.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX")),
 				"companies", companies, "failed", failed);
 	}
