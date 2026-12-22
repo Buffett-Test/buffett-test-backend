@@ -12,10 +12,14 @@ import java.util.regex.Pattern;
 
 import com.buffetttest.data.dart.Reports.Period;
 
-/** 한 보고서의 전체 재무제표(fnlttSinglAcntAll) 행. field는 읽을 열(당기 thstrm_amount, 전기 frmtrm_amount 등) */
-public record Statement(List<Map<String, String>> rows) {
+/** 한 보고서의 전체 재무제표(fnlttSinglAcntAll) 행. field는 읽을 열(당기 thstrm_amount, 전기 frmtrm_amount 등). separate면 별도 재무 */
+public record Statement(List<Map<String, String>> rows, boolean separate) {
 
 	public static final Statement EMPTY = new Statement(List.of());
+
+	public Statement(List<Map<String, String>> rows) {
+		this(rows, false);
+	}
 
 	// 차입금·사채 계정 합(이름 규칙)
 	private static final Pattern BORROWING = Pattern.compile(
@@ -25,26 +29,27 @@ public record Statement(List<Map<String, String>> rows) {
 	/** 그 기간 재무제표. 연결이 없으면 별도로 대체하고, 기준일 뒤 정정본이면 비운다. 둘 다 issues에 남긴다 */
 	public static Statement load(DartClient dart, String corp, String fs, Period period, String baseDate, List<Map<String, Object>> issues) {
 		String label = "fnlttSinglAcntAll " + period;
-		return new Statement(Corrections.beforeDeadline(orSeparate(div -> DartClient.rows(dart.get("fnlttSinglAcntAll", Map.of("corp_code", corp,
-				"bsns_year", "" + period.year(), "reprt_code", period.reprtCode(), "fs_div", div), true)), fs, label, issues), baseDate, label, issues));
+		Statement got = orSeparate(div -> DartClient.rows(dart.get("fnlttSinglAcntAll", Map.of("corp_code", corp,
+				"bsns_year", "" + period.year(), "reprt_code", period.reprtCode(), "fs_div", div), true)), fs, label, issues);
+		return new Statement(Corrections.beforeDeadline(got.rows(), baseDate, label, issues), got.separate());
 	}
 
 	/**
 	 * 연결(CFS) 기준인데 그 기간 OpenDART에 연결 재무가 없으면 별도(OFS)를 쓰고 SEPARATE_FALLBACK을 남긴다.
 	 * 예: 2025년에는 종속회사가 없다가 2026년에 생긴 회사(알지노믹스·에코프로머티)
 	 */
-	static List<Map<String, String>> orSeparate(Function<String, List<Map<String, String>>> fetch, String fs,
+	static Statement orSeparate(Function<String, List<Map<String, String>>> fetch, String fs,
 			String label, List<Map<String, Object>> issues) {
 		List<Map<String, String>> rows = fetch.apply(fs);
 		if (!rows.isEmpty() || !fs.equals("CFS")) {
-			return rows;
+			return new Statement(rows, !fs.equals("CFS"));
 		}
 		rows = fetch.apply("OFS");
 		if (!rows.isEmpty()) {
 			issues.add(obj("code", "SEPARATE_FALLBACK", "data", label, "rceptNo", rows.getFirst().get("rcept_no"),
 					"message", "이 기간은 OpenDART에 연결 재무가 없어 별도 재무를 씀. 연결 기간과 섞여 비교가 어긋날 수 있음"));
 		}
-		return rows;
+		return new Statement(rows, true);
 	}
 
 	public boolean isEmpty() {

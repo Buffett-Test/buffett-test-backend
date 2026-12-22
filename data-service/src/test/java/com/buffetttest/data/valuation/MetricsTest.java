@@ -13,15 +13,16 @@ import org.junit.jupiter.api.Test;
 import com.buffetttest.data.dart.Reports;
 import com.buffetttest.data.dart.Statement;
 import com.buffetttest.data.valuation.Metrics.Fin;
+import com.buffetttest.data.valuation.Metrics.Owned;
 import com.buffetttest.data.valuation.Metrics.Quarter;
 
 
 class MetricsTest {
 
-	// period, revenue, op, ni, eqOwn, equity, liabilities, borrowings, cash, cfo, capex, tax, pretax, da, interestPaid
-	static final Fin FY25 = new Fin("FY2025", true, 1000L, 100L, 80L, 800L, 900L, 450L, 300L, 100L, 120L, 50L, 25L, 100L, 10L);
-	static final Fin FY24 = new Fin("FY2024", true, 900L, 90L, 60L, 700L, 800L, 400L, 300L, 100L, -10L, 40L, 30L, 100L, 10L);
-	static final Fin FY23 = new Fin("FY2023", true, 800L, -10L, -20L, 650L, 750L, 400L, 300L, 50L, -5L, 30L, 5L, -15L, 10L);
+	// period, separate, revenue, op, ni(전체·지배주주), equity(전체·지배주주), liabilities, borrowings, cash, cfo, capex, tax, pretax, interestPaid
+	static final Fin FY25 = new Fin("FY2025", false, 1000L, 100L, new Owned(85L, 80L), new Owned(900L, 800L), 450L, 300L, 100L, 120L, 50L, 25L, 100L, 10L);
+	static final Fin FY24 = new Fin("FY2024", false, 900L, 90L, new Owned(65L, 60L), new Owned(800L, 700L), 400L, 300L, 100L, -10L, 40L, 30L, 100L, 10L);
+	static final Fin FY23 = new Fin("FY2023", false, 800L, -10L, new Owned(-15L, -20L), new Owned(750L, 650L), 400L, 300L, 50L, -5L, 30L, 5L, -15L, 10L);
 	static final List<Fin> ANNUAL = List.of(FY25, FY24, FY23);
 
 	@SuppressWarnings("unchecked")
@@ -34,7 +35,7 @@ class MetricsTest {
 	}
 
 	static Map<String, Object> build(Fin ttm, List<Fin> annual, List<Quarter> quarters) {
-		return Metrics.build(1200L, ttm, "2026Q3", annual, quarters, "연결");
+		return Metrics.build(1200L, ttm, "2026Q3", annual, quarters);
 	}
 
 	@Test
@@ -73,7 +74,7 @@ class MetricsTest {
 
 	@Test
 	void 최근_4분기_PER은_적자면_null이고_PBR은_최근_분기말_자본() {
-		Fin ttm = new Fin("2025Q4~2026Q3", true, 1100L, -5L, -5L, 600L, 700L, 500L, 300L, 100L, 10L, 5L, 0L, -5L, 10L);
+		Fin ttm = new Fin("2025Q4~2026Q3", false, 1100L, -5L, new Owned(-4L, -5L), new Owned(700L, 600L), 500L, 300L, 100L, 10L, 5L, 0L, -5L, 10L);
 		Map<String, Object> out = build(ttm, ANNUAL, List.of());
 		Map<String, Object> per = metric(out, "screeningMetrics", "PER");
 		assertNull(per.get("value"));
@@ -99,10 +100,10 @@ class MetricsTest {
 	@Test
 	void 실적_개선은_최근_분기_단독을_전년_동기와_비교한다() {
 		List<Quarter> q = List.of(
-				new Quarter("2026Q3", new Metrics.Flow(300L, 45L, 30L), new Metrics.Flow(250L, 25L, 20L)),
-				new Quarter("2026Q2", new Metrics.Flow(280L, 30L, 20L), new Metrics.Flow(260L, 35L, 25L)),
-				new Quarter("2026Q1", new Metrics.Flow(260L, 20L, 15L), new Metrics.Flow(240L, 10L, 5L)),
-				new Quarter("2025Q4", new Metrics.Flow(270L, -5L, -3L), new Metrics.Flow(250L, 5L, 2L)));
+				new Quarter("2026Q3", new Metrics.Flow(300L, 45L), new Metrics.Flow(250L, 25L)),
+				new Quarter("2026Q2", new Metrics.Flow(280L, 30L), new Metrics.Flow(260L, 35L)),
+				new Quarter("2026Q1", new Metrics.Flow(260L, 20L), new Metrics.Flow(240L, 10L)),
+				new Quarter("2025Q4", new Metrics.Flow(270L, -5L), new Metrics.Flow(250L, 5L)));
 		Map<String, Object> out = build(FY25, ANNUAL, q);
 		assertEquals(d("0.05"), metric(out, "screeningMetrics", "OPERATING_MARGIN_CHANGE_YOY").get("value")); // 0.15 − 0.10
 		assertEquals(d("0.2"), metric(out, "screeningMetrics", "REVENUE_GROWTH_YOY").get("value"));
@@ -138,28 +139,27 @@ class MetricsTest {
 				r("CF", "ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "유형자산의 취득", "-40", "-30"),
 				r("CF", "ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities", "무형자산의 취득", "-7", ""));
 		Fin f = Metrics.fin("FY2025", new Statement(st), "thstrm_amount", "thstrm_amount", "thstrm_amount");
-		assertTrue(f.controlling());
-		assertEquals(80L, f.ni());
-		assertEquals(900L, f.eqOwn()); // 지배주주 자본이 없으면 자본총계
+		assertEquals(new Owned(85L, 80L), f.ni());
+		assertEquals(new Owned(900L, null), f.equity()); // 없는 지배주주 자본은 비워 둔다
 		assertEquals(25L, f.tax());
 		assertEquals(110L, f.pretax());
 		assertEquals(10L, f.interestPaid());
 		assertEquals(47L, f.capex()); // 유형 40 + 무형 7
 		Fin prior = Metrics.fin("FY2024", new Statement(st), "frmtrm_amount", "frmtrm_amount", "frmtrm_amount");
-		assertEquals(55L, prior.ni());
+		assertEquals(new Owned(60L, 55L), prior.ni());
 		assertEquals(30L, prior.capex());
 	}
 
 	@Test
 	void 최근_4분기는_사업연도_더하기_올해_누계_빼기_전년_동기_누계() {
-		Fin fy = new Fin("FY2025", true, 1000L, 100L, 80L, 800L, 900L, 1L, 1L, 1L, 120L, 50L, 25L, 100L, 10L);
-		Fin cum = new Fin("2026Q3", true, 800L, 90L, 70L, 850L, 950L, 2L, 2L, 2L, 100L, 30L, 20L, null, 8L);
-		Fin prior = new Fin("2025Q3", true, 700L, 70L, 60L, null, null, null, null, null, 90L, 35L, 15L, 75L, 7L);
+		Fin fy = new Fin("FY2025", false, 1000L, 100L, new Owned(85L, 80L), new Owned(900L, 800L), 1L, 1L, 1L, 120L, 50L, 25L, 100L, 10L);
+		Fin cum = new Fin("2026Q3", false, 800L, 90L, new Owned(75L, 70L), new Owned(950L, 850L), 2L, 2L, 2L, 100L, 30L, 20L, null, 8L);
+		Fin prior = new Fin("2025Q3", false, 700L, 70L, new Owned(66L, 60L), new Owned(null, null), null, null, null, 90L, 35L, 15L, 75L, 7L);
 		Fin t = Metrics.ttm(fy, cum, prior);
 		assertEquals("2025Q4~2026Q3", t.period());
 		assertEquals(1100L, t.revenue());
-		assertEquals(90L, t.ni());
-		assertEquals(850L, t.eqOwn()); // 재무상태는 최근 분기말
+		assertEquals(new Owned(94L, 90L), t.ni());
+		assertEquals(new Owned(950L, 850L), t.equity()); // 재무상태는 최근 분기말
 		assertNull(t.pretax()); // 하나라도 없으면 null
 		assertEquals(fy, Metrics.ttm(fy, null, null)); // 최신이 사업보고서
 	}
