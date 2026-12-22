@@ -378,6 +378,22 @@ $env:B04_NOTIFICATION_URL = 'http://127.0.0.1:18083'; $env:B04_FAKE_TELEGRAM_POR
 
 - 검증: `WeeklyRunAlertsTest` 12건(실행기·알림 클라이언트 Mockito). 경우마다 1건과 본문 전체, 완료면 `EVALUATION_FINISHED` 1건(정기·수동의 `manual`, 재선정이 통과하면 그 선정, Small 실패 뒤에는 실패 다음), 마감 뒤 기록은 0건, 알림이 백그라운드에만 맡겨지고 실패해도 실행이 기록과 재선정까지 진행함, 재평가 쪽에는 이 알림을 부를 길이 없음.
 
+## 패키지
+
+| 패키지 | 하는 일 |
+|---|---|
+| `evaluation.batch` | 평가 배치와 주 단위 값(`EvaluationBatch`, `WeeklyEvaluationWindow`, `WeeklyEvaluationPlan`) |
+| `evaluation.screening` | 정량 사전 선별. 기업 하나에 대한 판단(공통 제외, 부채비율 급증)은 `ScreeningInput.Company`, 유형별 지표는 `CompanyType`, 순위 매기기는 `WeeklyScreening` |
+| `evaluation.run` | 주간 평가 실행·복구 |
+| `evaluation.verification` | Small·Large 결과 검증 |
+| `evaluation.store` | 배치·선정 저장 |
+| `evaluation.publication` | 월요일 게시 결정 |
+| `evaluation.report` | 비공개 리포트 |
+| `evaluation.admin` | 관리자 API |
+| `evaluation.client` | 데이터·AI 워커·알림 서비스 호출. AI 워커 작업 응답은 `ProcessorJob` 레코드로 받는다 |
+
+의존은 `admin`이 맨 위, `batch`가 맨 아래인 한 방향이다(순환 없음). 2026-12-22에 한 패키지에 있던 33개 클래스를 이렇게 나눴다. 동작 변경은 없고, 주의 배치 ID는 `WeeklyEvaluationWindow.batchId()`로 옮겼으며, M1 확인용 `SmokeController`(`/v1/smoke`)는 지웠다. 이동 뒤 `:evaluation-service:test` 218건 통과(실패 0).
+
 ## B02 검증 진입점
 
 Backend 루트에서 `.\gradlew.bat :evaluation-service:test :evaluation-service:bootJar`를 사용한다. 루프백 계약 테스트와 배치 조정 테스트는 기본 실행에 포함된다. PostgreSQL 이력 테스트는 별도로 준비한 테스트 전용 `buffett_b02_test`에서만 실행한다. `B02_TEST_JDBC_URL`은 5432보다 큰 포트를 사용하는 `127.0.0.1`의 PostgreSQL URL, `B02_TEST_JDBC_USER`와 `B02_TEST_JDBC_PASSWORD`는 해당 DB에만 접근하는 테스트 자격 증명이다. 실행할 때마다 생성한 스키마에서 Flyway를 적용하고, 테스트를 마치면 그 스키마를 정리한다. 환경 변수가 없으면 이 테스트는 건너뛴다.
@@ -405,4 +421,4 @@ Remove-Item Env:B02_TEST_JDBC_URL, Env:B02_TEST_JDBC_USER, Env:B02_TEST_JDBC_PAS
 
 - 이미지는 Compose와 같은 `postgres:19`다. 55432가 사용 중이면 5432보다 큰 다른 포트로 바꾸고 URL도 함께 바꾼다.
 - `--rerun-tasks`로 이전 결과의 재사용을 막는다.
-- 실행 여부는 `build/test-results/test/TEST-com.buffetttest.evaluation.EvaluationBatchStorePostgresTest.xml`의 `tests="15" skipped="0" failures="0"`와 `TEST-com.buffetttest.evaluation.WeeklyPublicationPostgresTest.xml`의 `tests="16" skipped="0" failures="0"`로 확인한다. 건너뛰었다면 DB 테스트가 실행되지 않은 것이다.
+- 실행 여부는 `build/test-results/test/TEST-com.buffetttest.evaluation.store.EvaluationBatchStorePostgresTest.xml`의 `tests="15" skipped="0" failures="0"`와 `TEST-com.buffetttest.evaluation.publication.WeeklyPublicationPostgresTest.xml`의 `tests="16" skipped="0" failures="0"`로 확인한다. 건너뛰었다면 DB 테스트가 실행되지 않은 것이다.
