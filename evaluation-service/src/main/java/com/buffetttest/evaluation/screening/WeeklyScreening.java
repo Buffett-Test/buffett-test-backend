@@ -24,6 +24,10 @@ import com.buffetttest.evaluation.screening.ScreeningInput.Company;
  */
 final class WeeklyScreening {
 
+	/** Stored with every weekly plan. Raise it whenever a change here, in CompanyType or in Company could select differently. */
+	static final String RULE_VERSION = "1";
+	/** {@link #rank}: equal scores by companyId ascending. */
+	static final String TIE_BREAK = "COMPANY_ID_ASC";
 	static final int TARGET = 30;
 	/** §12 "업종당 상한(관점당 3개)": at most 3 per DART division in each perspective. */
 	static final int PER_INDUSTRY = 3;
@@ -37,19 +41,45 @@ final class WeeklyScreening {
 
 	enum Perspective { VALUE, QUALITY, IMPROVEMENT }
 
-	/** industryGroup: VALUE ranking peer group (null elsewhere). industry: DART division for the cap. */
-	record Ranked(String companyId, double score, String industryGroup, String industry, List<String> flags) {}
+	/** Companies a percentile was taken among. */
+	record PeerGroup(String name, int size) {}
+
+	/**
+	 * industry: DART division for the cap. peerGroups and components are what the score was made of; they are kept
+	 * for the record only and never read again by the selection.
+	 */
+	record Ranked(String companyId, double score, Map<String, PeerGroup> peerGroups, Map<String, Double> components,
+			String industry, List<String> flags) {
+
+		/** VALUE ranking peer group (null elsewhere). */
+		String industryGroup() {
+			PeerGroup group = peerGroups.get("industry");
+			return group == null ? null : group.name();
+		}
+	}
 
 	record Selection(String companyId, String selectedBy, Integer rank, Map<Perspective, Integer> ranks,
 			List<String> flags) {}
 
-	record Result(ScreeningInput input, List<Selection> selected, Map<String, String> previousExcluded,
+	/** industryCapSkipped: per perspective and industry, the companies passed over in ranking order. */
+	record Result(ScreeningInput input, List<String> previousCandidates, List<Selection> selected,
+			Map<String, String> previousExcluded,
 			Map<String, List<String>> commonExclusions, Map<Perspective, List<Ranked>> rankings,
 			Map<Perspective, Map<String, List<String>>> perspectiveExclusions,
-			Map<Perspective, Map<String, Integer>> industryCapSkips) {
+			Map<Perspective, Map<String, List<String>>> industryCapSkipped) {
 
 		List<String> companyIds() {
 			return selected.stream().map(Selection::companyId).toList();
+		}
+
+		Map<Perspective, Map<String, Integer>> industryCapSkips() {
+			Map<Perspective, Map<String, Integer>> out = new EnumMap<>(Perspective.class);
+			industryCapSkipped.forEach((p, skipped) -> {
+				Map<String, Integer> counts = new HashMap<>();
+				skipped.forEach((industry, companyIds) -> counts.put(industry, companyIds.size()));
+				out.put(p, counts);
+			});
+			return out;
 		}
 
 		int shortfall() {
@@ -70,11 +100,17 @@ final class WeeklyScreening {
 					+ " more are eligible but their industry already has " + PER_INDUSTRY + " in each perspective they qualify for";
 		}
 
-		/** Stored with the weekly plan so selection, exclusions and shortfall stay auditable. */
+		/**
+		 * Stored with the weekly plan so selection, exclusions and shortfall stay auditable, and so the selection can
+		 * be restored from the record alone (B09-04). For administrators only: scores and ranks never go to the
+		 * models, the report or the channel.
+		 */
 		Map<String, Object> record() {
 			Map<String, Object> out = new LinkedHashMap<>();
 			out.put("priceDate", input.priceDate().toString());
 			out.put("asOf", input.asOf().toString());
+			out.put("ruleVersion", RULE_VERSION);
+			out.put("tieBreak", TIE_BREAK);
 			out.put("target", TARGET);
 			Map<String, String> names = new LinkedHashMap<>();
 			input.companies().forEach(c -> names.put(c.companyId(), c.name()));
@@ -90,6 +126,7 @@ final class WeeklyScreening {
 				return row;
 			}).toList());
 			out.put("previousCandidates", Map.of(
+					"input", previousCandidates,
 					"included", selected.stream().filter(s -> "PREVIOUS_CANDIDATE".equals(s.selectedBy()))
 							.map(Selection::companyId).toList(),
 					"excluded", previousExcluded));
@@ -102,12 +139,48 @@ final class WeeklyScreening {
 			perspectiveExclusions.forEach((p, reasons) -> perspective.put(p.name(), new TreeMap<>(reasons)));
 			out.put("perspectiveExclusions", perspective);
 			Map<String, Object> capSkips = new LinkedHashMap<>();
-			industryCapSkips.forEach((p, skips) -> capSkips.put(p.name(), new TreeMap<>(skips)));
+			industryCapSkips().forEach((p, skips) -> capSkips.put(p.name(), new TreeMap<>(skips)));
 			out.put("industryCapSkips", capSkips);
+			Map<String, Object> capSkipped = new LinkedHashMap<>();
+			industryCapSkipped.forEach((p, skipped) -> capSkipped.put(p.name(), new TreeMap<>(skipped)));
+			out.put("industryCapSkippedCompanies", capSkipped);
+			out.put("companies", companyRecords());
 			if (shortfall() > 0) {
 				out.put("shortfall", Map.of("count", shortfall(), "reason", shortfallReason()));
 			}
 			return out;
+		}
+
+		/** Every screened company, selected or not. Why it is not eligible is in the two exclusion entries. */
+		private List<Map<String, Object>> companyRecords() {
+			Map<String, Map<String, Object>> perspectives = new HashMap<>();
+			rankings.forEach((p, ranked) -> {
+				for (int i = 0; i < ranked.size(); i++) {
+					Ranked r = ranked.get(i);
+					Map<String, Object> row = new LinkedHashMap<>();
+					row.put("eligible", true);
+					row.put("rank", i + 1);
+					row.put("score", r.score());
+					row.put("peerGroups", r.peerGroups());
+					row.put("components", r.components());
+					perspectives.computeIfAbsent(r.companyId(), id -> new LinkedHashMap<>()).put(p.name(), row);
+				}
+			});
+			return input.companies().stream().map(c -> {
+				Map<String, Object> byPerspective = perspectives.computeIfAbsent(c.companyId(), id -> new LinkedHashMap<>());
+				for (Perspective p : Perspective.values()) {
+					byPerspective.putIfAbsent(p.name(), Map.of("eligible", false));
+				}
+				Map<String, Object> row = new LinkedHashMap<>();
+				row.put("companyId", c.companyId());
+				row.put("name", c.name());
+				row.put("companyType", c.companyType());
+				row.put("industryDivision", c.industryDivision());
+				row.put("zeroVolumeDays5", c.zeroVolumeDays5());
+				row.put("metrics", new TreeMap<>(c.metrics()));
+				row.put("perspectives", byPerspective);
+				return row;
+			}).toList();
 		}
 	}
 
@@ -160,10 +233,10 @@ final class WeeklyScreening {
 		// A perspective that runs out of eligible companies leaves its turns to the others.
 		Map<Perspective, Integer> cursor = new EnumMap<>(Perspective.class);
 		Map<Perspective, Map<String, Integer>> perIndustry = new EnumMap<>(Perspective.class);
-		Map<Perspective, Map<String, Integer>> capSkips = new EnumMap<>(Perspective.class);
+		Map<Perspective, Map<String, List<String>>> capSkipped = new EnumMap<>(Perspective.class);
 		for (Perspective p : Perspective.values()) {
 			perIndustry.put(p, new HashMap<>());
-			capSkips.put(p, new HashMap<>());
+			capSkipped.put(p, new HashMap<>());
 		}
 		boolean progressed = true;
 		while (selected.size() < TARGET && progressed) {
@@ -181,7 +254,7 @@ final class WeeklyScreening {
 					}
 					int used = perIndustry.get(p).getOrDefault(next.industry(), 0);
 					if (used >= PER_INDUSTRY) {
-						capSkips.get(p).merge(next.industry(), 1, Integer::sum);
+						capSkipped.get(p).computeIfAbsent(next.industry(), industry -> new ArrayList<>()).add(next.companyId());
 						continue;
 					}
 					perIndustry.get(p).put(next.industry(), used + 1);
@@ -193,8 +266,8 @@ final class WeeklyScreening {
 				cursor.put(p, i);
 			}
 		}
-		return new Result(input, List.copyOf(selected.values()), previousExcluded, commonExclusions, rankings, excluded,
-				capSkips);
+		return new Result(input, List.copyOf(previousCandidates), List.copyOf(selected.values()), previousExcluded,
+				commonExclusions, rankings, excluded, capSkipped);
 	}
 
 	// --- 저평가: 업종 상대 순위(B) + 성장 보정(C), 가치 함정 가드 ---
@@ -237,33 +310,47 @@ final class WeeklyScreening {
 		}
 
 		Map<String, Double> cheapness = new HashMap<>();
-		Map<String, String> industryGroups = new HashMap<>();
+		Map<String, Map<String, PeerGroup>> peerGroups = new HashMap<>();
+		Map<String, Map<String, Double>> components = new HashMap<>();
+		for (Company c : eligible) {
+			peerGroups.put(c.companyId(), new LinkedHashMap<>());
+			components.put(c.companyId(), new LinkedHashMap<>());
+		}
 		Map<String, List<Company>> byModel = eligible.stream()
 				.collect(Collectors.groupingBy(c -> String.join("+", c.companyType().valuationMetrics()), TreeMap::new, Collectors.toList()));
-		for (List<Company> model : byModel.values()) {
+		byModel.forEach((modelName, model) -> {
 			Map<String, String> groups = industryGroups(model);
-			industryGroups.putAll(groups);
 			List<String> multiples = model.getFirst().companyType().valuationMetrics();
 			for (String multiple : multiples) {
 				Map<String, Double> overall = percentiles(model, multiple, false);
 				Map<String, List<Company>> byGroup = model.stream()
 						.collect(Collectors.groupingBy(c -> groups.get(c.companyId())));
-				for (List<Company> group : byGroup.values()) {
+				byGroup.forEach((groupName, group) -> {
 					Map<String, Double> inGroup = percentiles(group, multiple, false);
 					for (Company c : group) {
 						double b = (overall.get(c.companyId()) + inGroup.get(c.companyId())) / 2 / multiples.size();
 						cheapness.merge(c.companyId(), b, Double::sum);
+						peerGroups.get(c.companyId()).put("model", new PeerGroup(modelName, model.size()));
+						peerGroups.get(c.companyId()).put("industry", new PeerGroup(groupName, group.size()));
+						components.get(c.companyId()).put(multiple + ":model", overall.get(c.companyId()));
+						components.get(c.companyId()).put(multiple + ":industry", inGroup.get(c.companyId()));
 					}
-				}
+				});
 			}
-		}
+		});
 		Map<String, Double> growth = new HashMap<>();
 		eligible.stream().collect(Collectors.groupingBy(c -> c.companyType().growthMetrics()))
-				.forEach((metrics, group) -> growth.putAll(averagePercentiles(group,
-						metrics.stream().collect(Collectors.toMap(m -> m, m -> true)))));
+				.forEach((metrics, group) -> {
+					growth.putAll(averagePercentiles(group, metrics.stream().collect(Collectors.toMap(m -> m, m -> true))));
+					var peers = new PeerGroup(String.join("+", metrics), group.size());
+					group.forEach(c -> peerGroups.get(c.companyId()).put("growth", peers));
+					addPercentiles(components, group, metrics);
+				});
+		cheapness.forEach((id, score) -> components.get(id).put("cheapness", score));
+		growth.forEach((id, score) -> components.get(id).put("growth", score));
 
 		return rank(eligible, c -> (cheapness.get(c.companyId()) + growth.get(c.companyId())) / 2,
-				c -> industryGroups.get(c.companyId()),
+				c -> peerGroups.get(c.companyId()), c -> components.get(c.companyId()),
 				c -> c.cyclical() ? List.of("CYCLICAL") : List.of());
 	}
 
@@ -351,6 +438,8 @@ final class WeeklyScreening {
 
 		Map<String, Double> scores = new HashMap<>();
 		Map<String, List<String>> flags = new HashMap<>();
+		Map<String, Map<String, PeerGroup>> peerGroups = new HashMap<>();
+		Map<String, Map<String, Double>> components = new HashMap<>();
 		// ROIC path
 		var level = averagePercentiles(roic, Map.of("ROIC_5Y_AVG", true, "OPERATING_MARGIN_5Y_AVG", true));
 		var stability = averagePercentiles(roic, Map.of("OPERATING_PROFIT_YEARS_5Y", true, "OPERATING_MARGIN_RANGE_5Y", false));
@@ -361,13 +450,18 @@ final class WeeklyScreening {
 			double weighted = 40 * level.get(id) + 30 * stability.get(id);
 			double weights = 70;
 			List<String> f = new ArrayList<>();
+			Map<String, Double> parts = new LinkedHashMap<>();
+			parts.put("level", level.get(id));
+			parts.put("stability", stability.get(id));
 			if (health.containsKey(id)) {
+				parts.put("health", health.get(id));
 				weighted += 20 * health.get(id);
 				weights += 20;
 			} else {
 				f.add("NO_HEALTH_METRIC");
 			}
 			if (cash.containsKey(id)) {
+				parts.put("cash", cash.get(id));
 				weighted += 10 * cash.get(id);
 				weights += 10;
 			} else {
@@ -375,6 +469,8 @@ final class WeeklyScreening {
 			}
 			scores.put(id, weighted / weights);
 			flags.put(id, f);
+			peerGroups.put(id, Map.of("path", new PeerGroup("ROIC", roic.size())));
+			components.put(id, parts);
 		}
 		// ROE path (financial and holding companies, first version)
 		var roeLevel = averagePercentiles(roe, Map.of("ROE_5Y_AVG", true));
@@ -382,11 +478,15 @@ final class WeeklyScreening {
 		for (Company c : roe) {
 			scores.put(c.companyId(), (40 * roeLevel.get(c.companyId()) + 30 * roeStability.get(c.companyId())) / 70);
 			flags.put(c.companyId(), new ArrayList<>(List.of("ROE_PATH")));
+			peerGroups.put(c.companyId(), Map.of("path", new PeerGroup("ROE", roe.size())));
+			components.put(c.companyId(), Map.of("level", roeLevel.get(c.companyId()),
+					"stability", roeStability.get(c.companyId())));
 		}
 
 		List<Company> eligible = new ArrayList<>(roic);
 		eligible.addAll(roe);
-		return rank(eligible, c -> scores.get(c.companyId()), c -> null, c -> {
+		return rank(eligible, c -> scores.get(c.companyId()), c -> peerGroups.get(c.companyId()),
+				c -> components.get(c.companyId()), c -> {
 			List<String> f = new ArrayList<>(flags.get(c.companyId()));
 			Double ratio = c.metric("NET_INCOME_TO_OPERATING_INCOME");
 			// Holding companies book subsidiaries' equity-method income below operating income every year.
@@ -415,7 +515,12 @@ final class WeeklyScreening {
 		}
 		var score = averagePercentiles(eligible, Map.of("OPERATING_MARGIN_CHANGE_YOY", true, "REVENUE_GROWTH_YOY", true,
 				"IMPROVED_QUARTERS_4Q", true));
-		return rank(eligible, c -> score.get(c.companyId()), c -> null, c -> {
+		Map<String, Map<String, Double>> components = new HashMap<>();
+		eligible.forEach(c -> components.put(c.companyId(), new LinkedHashMap<>()));
+		addPercentiles(components, eligible,
+				List.of("OPERATING_MARGIN_CHANGE_YOY", "REVENUE_GROWTH_YOY", "IMPROVED_QUARTERS_4Q"));
+		Map<String, PeerGroup> all = Map.of("all", new PeerGroup("ALL", eligible.size()));
+		return rank(eligible, c -> score.get(c.companyId()), c -> all, c -> components.get(c.companyId()), c -> {
 			List<String> f = new ArrayList<>();
 			if (c.metric("OPERATING_INCOME") < 0) {
 				f.add("TURNAROUND");
@@ -486,11 +591,18 @@ final class WeeklyScreening {
 		return out;
 	}
 
+	private static void addPercentiles(Map<String, Map<String, Double>> components, List<Company> group, List<String> metrics) {
+		for (String metric : metrics) {
+			percentiles(group, metric, true).forEach((id, pct) -> components.get(id).put(metric, pct));
+		}
+	}
+
 	/** Higher score first; equal scores by companyId ascending (B02 user decision). */
 	private static List<Ranked> rank(List<Company> eligible, Function<Company, Double> score,
-			Function<Company, String> industryGroup, Function<Company, List<String>> flags) {
+			Function<Company, Map<String, PeerGroup>> peerGroups, Function<Company, Map<String, Double>> components,
+			Function<Company, List<String>> flags) {
 		return eligible.stream()
-				.map(c -> new Ranked(c.companyId(), score.apply(c), industryGroup.apply(c),
+				.map(c -> new Ranked(c.companyId(), score.apply(c), peerGroups.apply(c), components.apply(c),
 						c.industryDivision() == null ? "UNKNOWN" : c.industryDivision(), List.copyOf(flags.apply(c))))
 				.sorted(Comparator.comparingDouble(Ranked::score).reversed().thenComparing(Ranked::companyId))
 				.toList();
