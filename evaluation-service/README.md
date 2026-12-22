@@ -61,7 +61,7 @@
 | `companies[]` | 응답에 있던 모든 기업의 이름, `companyType`, `industryDivision`, `zeroVolumeDays5`, 받은 지표 전체(`metrics`, 결측은 `null`)와 관점별 기록(`perspectives`) |
 | `companies[].perspectives.*` | `eligible`, `rank`, `score`, 구성 점수 `components`, 비교군 이름과 크기 `peerGroups`. 부적격 사유는 `commonExclusions`·`perspectiveExclusions`에 있다. |
 
-- 복원은 저장된 `score`로 순위를 다시 세우는 방법이 기준이다(`ScreeningRecordTest.restoreFromScores`). 지표부터 다시 계산하면 실적 개선 점수가 JVM 실행마다 마지막 자리에서 달라질 수 있다. 세 백분위를 더하는 순서가 `Map.of`의 순회 순서를 따르기 때문이며, 동률에 가까운 기업의 순위가 바뀐다.
+- 복원은 저장된 `score`로 순위를 다시 세우는 방법이 기준이다(`ScreeningRecordTest.restoreFromScores`). 규칙 버전 2까지의 기록은 지표부터 다시 계산하면 실적 개선 점수의 마지막 자리가 달라져 동률에 가까운 기업의 순위가 바뀔 수 있다. 버전 3부터는 다시 계산해도 같은 점수가 나온다.
 - 크기: 가상 기업 350곳 기준 약 0.67MB(UTF-8 JSON)다. 소수 자릿수가 긴 난수 지표로 잰 값이다.
 
 #### 선별 규칙 버전
@@ -71,6 +71,7 @@
 | 없음 | B09-04 이전 기록. 규칙은 버전 1과 같다. |
 | `1` | 버전 기록 시작(B09-04) |
 | `2` | 저평가 비교군 수정(B10-04 1단계). 작은 업종을 남은 기업끼리가 아니라 대분류 전체 또는 같은 배수의 모든 기업과 비교한다. |
+| `3` | 구성 백분위를 지표 이름 순으로 더한다(B10-09, R13). 버전 2까지는 실적 개선 점수의 마지막 자리와 동률에 가까운 순위가 JVM 실행마다 달라질 수 있었다. |
 
 ### 시작값과 조정 계획 (2026-12-11)
 
