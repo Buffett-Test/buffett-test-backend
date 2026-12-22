@@ -10,6 +10,7 @@ import java.util.TreeMap;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.buffetttest.data.JsonDoc;
 import com.buffetttest.data.dart.Reports.Period;
 import com.buffetttest.data.dart.Reports.Report;
 
@@ -43,6 +44,6 @@ public record CompanyReports(String corp, TreeMap<Period, Report> got, Reports.P
 
 	/** 스냅샷·응답의 basis 블록 */
 	public Map<String, Object> basis() {
-		return Elements.obj("consolidation", consolidated() ? "CONSOLIDATED" : "SEPARATE", "currency", "KRW", "amountUnit", "WON");
+		return JsonDoc.obj("consolidation", consolidated() ? "CONSOLIDATED" : "SEPARATE", "currency", "KRW", "amountUnit", "WON");
 	}
 }

@@ -1,6 +1,6 @@
 package com.buffetttest.data.valuation;
 
-import static com.buffetttest.data.dart.Elements.obj;
+import static com.buffetttest.data.JsonDoc.obj;
 import static com.buffetttest.data.krx.PriceHistory.ratio;
 
 import java.util.ArrayList;
@@ -8,8 +8,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
-import com.buffetttest.data.dart.Elements;
+import com.buffetttest.data.dart.Account;
 import com.buffetttest.data.dart.Reports;
+import com.buffetttest.data.dart.Statement;
 
 /**
  * 스냅샷 valuation 절의 screeningMetrics(사전 선별용)와 annualMetrics(Small 공통표, 최근 확정 사업연도).
@@ -30,33 +31,15 @@ final class Metrics {
 
 	// ── 재무제표 행 → 입력 ─────────────────────────────────
 
-	static final Elements.Account TAX = new Elements.Account(List.of("IS", "CIS"), List.of("ifrs-full_IncomeTaxExpenseContinuingOperations"),
-			List.of("법인세비용", "법인세비용(수익)", "법인세수익(비용)"));
-	static final Elements.Account PRETAX = new Elements.Account(List.of("IS", "CIS"), List.of("ifrs-full_ProfitLossBeforeTax"),
-			List.of("법인세비용차감전순이익", "법인세비용차감전순이익(손실)"));
-
-	/** 현금흐름표 이자의 지급(영업·재무 분류 합, 절댓값) */
-	static Long interestPaid(List<Map<String, String>> rows, String field) {
-		Long sum = null;
-		for (Map<String, String> r : rows) {
-			Long v = Elements.num(r.get(field));
-			if ("CF".equals(r.get("sj_div")) && v != null && (r.getOrDefault("account_id", "").contains("InterestPaidClassifiedAs")
-					|| r.getOrDefault("account_nm", "").replace(" ", "").matches("이자(의)?지급(\\(.*\\))?"))) {
-				sum = (sum == null ? 0 : sum) + Math.abs(v);
-			}
-		}
-		return sum;
-	}
-
 	/** 한 기간의 Fin. is·bs·cf는 각 재무제표에서 읽을 필드 */
-	static Fin fin(String period, List<Map<String, String>> st, String is, String bs, String cf) {
-		Long niOwn = Elements.pick(st, Elements.NI_OWN, is), eqOwn = Elements.pick(st, Elements.EQ_OWN, bs);
-		Long equity = Elements.pick(st, Elements.EQ, bs), capex = cf == null ? null : Elements.capex(st, cf);
-		return new Fin(period, niOwn != null, Elements.pick(st, Elements.REVENUE, is), Elements.pick(st, Elements.OP, is),
-				niOwn != null ? niOwn : Elements.pick(st, Elements.NI, is), eqOwn != null ? eqOwn : equity, equity,
-				Elements.pick(st, Elements.DEBT, bs), Elements.borrowings(st, bs), Elements.pick(st, Elements.CASH, bs),
-				Elements.pick(st, Elements.CFO, cf), capex, Elements.pick(st, TAX, is),
-				Elements.pick(st, PRETAX, is), interestPaid(st, cf));
+	static Fin fin(String period, Statement st, String is, String bs, String cf) {
+		Long niOwn = st.pick(Account.NI_OWN, is), eqOwn = st.pick(Account.EQ_OWN, bs);
+		Long equity = st.pick(Account.EQ, bs), capex = cf == null ? null : st.capex(cf);
+		return new Fin(period, niOwn != null, st.pick(Account.REVENUE, is), st.pick(Account.OP, is),
+				niOwn != null ? niOwn : st.pick(Account.NI, is), eqOwn != null ? eqOwn : equity, equity,
+				st.pick(Account.DEBT, bs), st.borrowings(bs), st.pick(Account.CASH, bs),
+				st.pick(Account.CFO, cf), capex, st.pick(Account.TAX, is),
+				st.pick(Account.PRETAX, is), st.interestPaid(cf));
 	}
 
 	private static Long plus(Long a, Long b, Long c) {
@@ -78,10 +61,10 @@ final class Metrics {
 				plus(fy.interestPaid(), cum.interestPaid(), prior.interestPaid()));
 	}
 
-	private static Flow flow(List<Map<String, String>> st, String field) {
-		Long own = Elements.pick(st, Elements.NI_OWN, field);
-		return new Flow(Elements.pick(st, Elements.REVENUE, field), Elements.pick(st, Elements.OP, field),
-				own != null ? own : Elements.pick(st, Elements.NI, field));
+	private static Flow flow(Statement st, String field) {
+		Long own = st.pick(Account.NI_OWN, field);
+		return new Flow(st.pick(Account.REVENUE, field), st.pick(Account.OP, field),
+				own != null ? own : st.pick(Account.NI, field));
 	}
 
 	private static Flow minus(Flow a, Flow b) {
@@ -93,7 +76,7 @@ final class Metrics {
 	 * 분기 단독 손익과 전년 동기. 분기·반기보고서 손익 thstrm_amount는 석 달, frmtrm_q_amount는 전년 석 달
 	 * (1분기는 누계 필드만 채우는 회사가 있음). 4분기는 사업보고서에서 같은 해 3분기 누계(q3)를 뺀다
 	 */
-	static Quarter quarter(Reports.Period p, List<Map<String, String>> st, List<Map<String, String>> q3) {
+	static Quarter quarter(Reports.Period p, Statement st, Statement q3) {
 		String label = p.year() + "Q" + p.month() / 3;
 		if (p.month() == 12) {
 			Flow none = new Flow(null, null, null);

@@ -18,9 +18,9 @@ class ElementsTest {
 	@Test
 	void 보유_수량은_지분율로_단위를_검산한다() {
 		BigDecimal own = new BigDecimal("0.237");
-		assertEquals(17_693_000L, Elements.shares(17_693_000L, own, 74_693_696L)); // 주 단위 (삼성전기)
-		assertEquals(17_693_000L, Elements.shares(17_693L, own, 74_693_696L)); // 천 주 단위
-		assertNull(Elements.shares(5L, own, 74_693_696L)); // 어느 쪽도 맞지 않음
+		assertEquals(17_693_000L, ListedHoldings.shares(17_693_000L, own, 74_693_696L)); // 주 단위 (삼성전기)
+		assertEquals(17_693_000L, ListedHoldings.shares(17_693L, own, 74_693_696L)); // 천 주 단위
+		assertNull(ListedHoldings.shares(5L, own, 74_693_696L)); // 어느 쪽도 맞지 않음
 	}
 
 	@Test
@@ -30,7 +30,7 @@ class ElementsTest {
 				Map.of("se", "주당 현금배당금(원)", "stock_knd", "우선주", "thstrm", "1,084", "frmtrm", "1,445", "lwfr", "1,445"),
 				Map.of("se", "현금배당금총액(백만원)", "stock_knd", "-", "thstrm", "7,358,000", "frmtrm", "9,809,438", "lwfr", "-"),
 				Map.of("se", "(연결)현금배당성향(%)", "stock_knd", "-", "thstrm", "26.5", "frmtrm", "29.2", "lwfr", "-"));
-		var d = Elements.dividends(new Period(2026, 9), rows);
+		var d = ShareholderReturns.dividends(new Period(2026, 9), rows);
 		assertEquals("2026Q3", d.get(0).get("period"));
 		assertEquals("CUMULATIVE", d.get(0).get("periodType"));
 		assertEquals(1083L, d.get(0).get("perShare"));
@@ -51,24 +51,24 @@ class ElementsTest {
 				acc("BS", "ifrs-full_Borrowings", "차입부채", "300", "", "", ""),
 				acc("BS", "ifrs-full_BondsIssued", "사채", "300", "", "", ""),
 				acc("BS", "ifrs-full_DeferredTaxLiabilities", "이연법인세부채", "7", "", "", ""));
-		assertEquals(300L, Elements.borrowings(parent, "thstrm_amount"));
+		assertEquals(300L, new Statement(parent).borrowings("thstrm_amount"));
 		var split = List.of(
 				acc("BS", "-표준계정코드 미사용-", "차입금", "100", "", "", ""),
 				acc("BS", "-표준계정코드 미사용-", "단기차입금", "60", "", "", ""), // 아래 두 행 합(40+20)과 같아도 단기 행은 상위로 보지 않음
 				acc("BS", "-표준계정코드 미사용-", "유동성장기차입금", "40", "", "", ""),
 				acc("BS", "-표준계정코드 미사용-", "사채", "20", "", "", ""));
-		assertEquals(120L, Elements.borrowings(split, "thstrm_amount"));
+		assertEquals(120L, new Statement(split).borrowings("thstrm_amount"));
 		// 유동·비유동 금액이 우연히 같아도 사이에 다른 행이 있으면 둘 다 더한다(테스)
 		var apart = List.of(
 				acc("BS", "-표준계정코드 미사용-", "유동성장기차입금", "50", "", "", ""),
 				acc("BS", "ifrs-full_LeaseLiabilities", "리스부채", "9", "", "", ""),
 				acc("BS", "-표준계정코드 미사용-", "장기차입금", "50", "", "", ""));
-		assertEquals(100L, Elements.borrowings(apart, "thstrm_amount"));
+		assertEquals(100L, new Statement(apart).borrowings("thstrm_amount"));
 		// 나란히 있는 형제 행은 금액이 달라서 모두 더한다
 		var siblings = List.of(
 				acc("BS", "-표준계정코드 미사용-", "사채", "80", "", "", ""),
 				acc("BS", "-표준계정코드 미사용-", "장기차입금", "12", "", "", ""));
-		assertEquals(92L, Elements.borrowings(siblings, "thstrm_amount"));
+		assertEquals(92L, new Statement(siblings).borrowings("thstrm_amount"));
 	}
 
 	@Test
@@ -82,9 +82,9 @@ class ElementsTest {
 				acc("CF", "-표준계정코드 미사용-", "무형자산취득관련선급금의증가", "-100", "", "", ""), // 운전자본 조정
 				acc("CF", "dart_PurchaseOfInvestmentProperty", "투자부동산의 취득", "-100", "", "", ""), // 영업자산 아님
 				acc("BS", "ifrs-full_IntangibleAssetsOtherThanGoodwill", "무형자산", "-100", "", "", ""));
-		assertEquals(47L, Elements.capex(rows, "thstrm_amount"));
-		assertEquals(20L, Elements.capex(rows, "frmtrm_amount")); // 무형자산 취득 행이 비었으면 유형자산만
-		assertNull(Elements.capex(rows.subList(1, rows.size()), "thstrm_amount")); // 유형자산 취득이 없으면 값 없음
+		assertEquals(47L, new Statement(rows).capex("thstrm_amount"));
+		assertEquals(20L, new Statement(rows).capex("frmtrm_amount")); // 무형자산 취득 행이 비었으면 유형자산만
+		assertNull(new Statement(rows.subList(1, rows.size())).capex("thstrm_amount")); // 유형자산 취득이 없으면 값 없음
 	}
 
 	@Test
@@ -103,7 +103,7 @@ class ElementsTest {
 				acc("CF", "ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities", "무형자산의 취득", "-1", "", "", ""));
 		var annual = List.of(acc("IS", "ifrs-full_Revenue", "매출액", "250", "", "230", ""));
 
-		var rows = Elements.coreRows(new Period(2026, 9), q, annual, prev);
+		var rows = CoreFinancials.rows(new Period(2026, 9), new Statement(q), new Statement(annual), new Statement(prev));
 		assertEquals(List.of("2026Q3", "2026Q3", "2025Q3", "FY2025", "FY2024"), rows.stream().map(r -> r.get("period")).toList());
 		var cum = rows.get(0);
 		assertEquals(200L, cum.get("revenue"));
@@ -121,7 +121,8 @@ class ElementsTest {
 		assertEquals(230L, rows.get(4).get("revenue"));
 
 		// 1분기: 누계가 곧 단독이라 단독 행이 없고, 전년 동기는 frmtrm_add_amount (frmtrm_amount는 비어 있다)
-		var q1 = Elements.coreRows(new Period(2026, 3), List.of(acc("IS", "ifrs-full_Revenue", "매출액", "70", "70", "", "60")), annual, List.of());
+		var q1 = CoreFinancials.rows(new Period(2026, 3), new Statement(List.of(acc("IS", "ifrs-full_Revenue", "매출액", "70", "70", "", "60"))),
+				new Statement(annual), Statement.EMPTY);
 		assertEquals(List.of("2026Q1", "2025Q1", "FY2025", "FY2024"), q1.stream().map(r -> r.get("period")).toList());
 		assertEquals(60L, q1.get(1).get("revenue"));
 	}
@@ -131,7 +132,7 @@ class ElementsTest {
 		var annual = List.of(Map.of("bsns_year", "제57기\n(당기)", "adt_opinion", "적정의견", "adtor", "삼정회계법인",
 				"emphs_matter", "해당사항 없음", "core_adt_matter", "1. 재고 평가\n2. 매출 인식", "adt_reprt_spcmnt_matter", "-"));
 		var latest = List.of(Map.of("bsns_year", "제58기 3분기", "emphs_matter", "계속기업 존속능력에 유의적 의문", "adt_reprt_spcmnt_matter", "-"));
-		var a = Elements.audit(annual, latest);
+		var a = AuditOpinion.of(annual, latest);
 		assertEquals("적정", a.get("opinion"));
 		assertNull(a.get("emphasis"));
 		assertEquals(List.of("재고 평가", "매출 인식"), a.get("keyAuditMatters"));
@@ -140,7 +141,7 @@ class ElementsTest {
 
 	@Test
 	void 최대주주는_보통주_본인과_특수관계인_합계() {
-		var h = Elements.largestHolder(List.of(
+		var h = Governance.largestHolder(List.of(
 				Map.of("nm", "삼성생명보험㈜", "relate", "최대주주 본인", "stock_knd", "보통주", "trmend_posesn_stock_qota_rt", "8.51"),
 				Map.of("nm", "계", "relate", "-", "stock_knd", "보통주", "trmend_posesn_stock_qota_rt", "20.12")));
 		assertEquals("삼성생명보험㈜", h.get("name"));
@@ -151,26 +152,26 @@ class ElementsTest {
 	@Test
 	void 최대주주_주식종류는_의결권_있는_주식도_보통주로_본다() {
 		// SK하이닉스 2026 반기: stock_knd가 "의결권 있는 주식", relate가 "최대주주"
-		var h = Elements.largestHolder(List.of(
+		var h = Governance.largestHolder(List.of(
 				Map.of("nm", "SK스퀘어(주)", "relate", "최대주주", "stock_knd", "의결권 있는 주식", "trmend_posesn_stock_qota_rt", "20.50"),
 				Map.of("nm", "계", "relate", "-", "stock_knd", "의결권 있는 주식", "trmend_posesn_stock_qota_rt", "20.50"),
 				Map.of("nm", "계", "relate", "-", "stock_knd", "기타", "trmend_posesn_stock_qota_rt", "-")));
 		assertEquals("SK스퀘어(주)", h.get("name"));
 		assertEquals(new BigDecimal("0.205"), h.get("ratioWithRelated"));
 		// 의결권 없는 보통주는 제외
-		assertNull(Elements.largestHolder(List.of(
+		assertNull(Governance.largestHolder(List.of(
 				Map.of("nm", "A", "relate", "최대주주", "stock_knd", "의결권 없는 보통주", "trmend_posesn_stock_qota_rt", "1.00"))));
 	}
 
 	@Test
 	void 값이_모두_대시인_표는_빈_표() {
 		// SK하이닉스 2026 3분기 hyslrSttus: status 000인데 값이 모두 "-"
-		assertTrue(Elements.blank(List.of(
+		assertTrue(Governance.blank(List.of(
 				Map.of("nm", "-", "stock_knd", "-", "trmend_posesn_stock_qota_rt", "-"),
 				Map.of("nm", "계", "stock_knd", "-", "trmend_posesn_stock_qota_rt", "-")), "trmend_posesn_stock_qota_rt"));
-		assertTrue(Elements.blank(List.of(), "trmend_posesn_stock_qota_rt"));
+		assertTrue(Governance.blank(List.of(), "trmend_posesn_stock_qota_rt"));
 		// 값이 하나라도 있으면 빈 표가 아니다 (파싱 실패를 직전 보고서로 덮지 않기 위해)
-		assertFalse(Elements.blank(List.of(
+		assertFalse(Governance.blank(List.of(
 				Map.of("nm", "-", "trmend_posesn_stock_qota_rt", "-"),
 				Map.of("nm", "SK스퀘어(주)", "trmend_posesn_stock_qota_rt", "20.50")), "trmend_posesn_stock_qota_rt"));
 	}
@@ -179,9 +180,9 @@ class ElementsTest {
 	void 기준일_뒤_정정본_응답은_빼고_issues에_남긴다() {
 		List<Map<String, Object>> issues = new java.util.ArrayList<>();
 		var ok = List.of(Map.of("rcept_no", "20261116001482"));
-		assertEquals(ok, Elements.beforeDeadline(ok, "20261208", "x", issues));
+		assertEquals(ok, Corrections.beforeDeadline(ok, "20261208", "x", issues));
 		var late = List.of(Map.of("rcept_no", "20261116001482"), Map.of("rcept_no", "20261210000001"));
-		assertEquals(List.of(), Elements.beforeDeadline(late, "20261208", "fnlttSinglAcntAll 2026.09", issues));
+		assertEquals(List.of(), Corrections.beforeDeadline(late, "20261208", "fnlttSinglAcntAll 2026.09", issues));
 		assertEquals(1, issues.size());
 		assertEquals("20261210000001", issues.get(0).get("rceptNo"));
 	}
@@ -192,12 +193,12 @@ class ElementsTest {
 		List<Map<String, Object>> issues = new java.util.ArrayList<>();
 		var ofs = List.of(Map.of("rcept_no", "20260323001381"));
 		Map<String, List<Map<String, String>>> dart = Map.of("CFS", List.of(), "OFS", ofs);
-		assertEquals(ofs, Elements.statementsOrSeparate(dart::get, "CFS", "fnlttSinglAcntAll 2025.12", issues));
+		assertEquals(ofs, Statement.orSeparate(dart::get, "CFS", "fnlttSinglAcntAll 2025.12", issues));
 		assertEquals("SEPARATE_FALLBACK", issues.get(0).get("code"));
 		// 연결이 있으면 그대로, 원래 별도 기준이면 다시 부르지 않는다
 		var cfs = List.of(Map.of("rcept_no", "20261116001482"));
-		assertEquals(cfs, Elements.statementsOrSeparate(Map.of("CFS", cfs, "OFS", ofs)::get, "CFS", "x", issues));
-		assertEquals(List.of(), Elements.statementsOrSeparate(Map.of("OFS", List.<Map<String, String>>of())::get, "OFS", "x", issues));
+		assertEquals(cfs, Statement.orSeparate(Map.of("CFS", cfs, "OFS", ofs)::get, "CFS", "x", issues));
+		assertEquals(List.of(), Statement.orSeparate(Map.of("OFS", List.<Map<String, String>>of())::get, "OFS", "x", issues));
 		assertEquals(1, issues.size());
 	}
 
@@ -213,35 +214,35 @@ class ElementsTest {
 				{"오씨아이 주식회사 \n(*2)(*3)(*6)", "OCI"},
 				{"비나텍엘지", "비나텍LG"}}; // 앞에 글자 이름 하나(비)가 있어도 뒤 약자는 바꾼다
 		for (String[] p : same) {
-			var shared = new java.util.HashSet<>(Elements.keys(p[0]));
-			shared.retainAll(Elements.keys(p[1]));
-			assertFalse(shared.isEmpty(), p[0] + " " + Elements.keys(p[0]) + " / " + Elements.keys(p[1]));
+			var shared = new java.util.HashSet<>(CompanyNames.keys(p[0]));
+			shared.retainAll(CompanyNames.keys(p[1]));
+			assertFalse(shared.isEmpty(), p[0] + " " + CompanyNames.keys(p[0]) + " / " + CompanyNames.keys(p[1]));
 		}
 		// 글자 이름 하나만 있는 한글 회사명은 바꾸지 않는다
-		assertEquals(java.util.Set.of("이마트"), Elements.keys("(주)이마트"));
-		assertEquals(java.util.Set.of("에스원"), Elements.keys("에스원"));
-		assertEquals(java.util.Set.of("오리온"), Elements.keys("오리온"));
+		assertEquals(java.util.Set.of("이마트"), CompanyNames.keys("(주)이마트"));
+		assertEquals(java.util.Set.of("에스원"), CompanyNames.keys("에스원"));
+		assertEquals(java.util.Set.of("오리온"), CompanyNames.keys("오리온"));
 		// 다른 회사끼리는 키가 겹치지 않는다
-		assertTrue(java.util.Collections.disjoint(Elements.keys("LG전자"), Elements.keys("LG화학")));
+		assertTrue(java.util.Collections.disjoint(CompanyNames.keys("LG전자"), CompanyNames.keys("LG화학")));
 	}
 
 	@Test
 	void 이름이_같은_회사가_여럿이면_원래_이름이_같은_쪽과_최근_거래된_쪽을_고른다() {
-		var oldPne = new Elements.Corp("원익피앤이", new Elements.Listed("131390", 1L), "20221128"); // 2022년 상장폐지
-		var pne = new Elements.Corp("원익피앤이", new Elements.Listed("217820", 2L), "20261208");
-		var digi = new Elements.Corp("디지아이", new Elements.Listed("043360", 3L), "20261208");
-		var dgi = new Elements.Corp("DGI", new Elements.Listed("099520", 4L), "20261208");
-		var noTrade = new Elements.Corp("SK", new Elements.Listed("003600", null), null);
-		var sk = new Elements.Corp("SK", new Elements.Listed("034730", 5L), "20261208");
+		var oldPne = new ListedCompanies.Corp("원익피앤이", new ListedCompanies.Listed("131390", 1L), "20221128"); // 2022년 상장폐지
+		var pne = new ListedCompanies.Corp("원익피앤이", new ListedCompanies.Listed("217820", 2L), "20261208");
+		var digi = new ListedCompanies.Corp("디지아이", new ListedCompanies.Listed("043360", 3L), "20261208");
+		var dgi = new ListedCompanies.Corp("DGI", new ListedCompanies.Listed("099520", 4L), "20261208");
+		var noTrade = new ListedCompanies.Corp("SK", new ListedCompanies.Listed("003600", null), null);
+		var sk = new ListedCompanies.Corp("SK", new ListedCompanies.Listed("034730", 5L), "20261208");
 		for (var corps : List.of(List.of(oldPne, pne, digi, dgi, noTrade, sk), List.of(sk, noTrade, dgi, digi, pne, oldPne))) {
-			var index = Elements.index(corps);
-			assertEquals("217820", Elements.find(index::get, "(주)원익피앤이").stockCode());
-			assertEquals("043360", Elements.find(index::get, "(주)디지아이").stockCode());
-			assertEquals("099520", Elements.find(index::get, "DGI").stockCode());
-			assertEquals("034730", Elements.find(index::get, "SK㈜").stockCode());
+			var listed = ListedCompanies.of(corps);
+			assertEquals("217820", listed.find("(주)원익피앤이").stockCode());
+			assertEquals("043360", listed.find("(주)디지아이").stockCode());
+			assertEquals("099520", listed.find("DGI").stockCode());
+			assertEquals("034730", listed.find("SK㈜").stockCode());
 		}
 		// 첫 키는 바꾸지 않은 이름: 원래 이름이 같은 회사를 먼저 찾는다
-		assertEquals("디지아이", Elements.keys("(주)디지아이").iterator().next());
-		assertEquals("lg전자", Elements.keys("LG전자").iterator().next());
+		assertEquals("디지아이", CompanyNames.keys("(주)디지아이").iterator().next());
+		assertEquals("lg전자", CompanyNames.keys("LG전자").iterator().next());
 	}
 }

@@ -11,6 +11,7 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import com.buffetttest.data.dart.Reports;
+import com.buffetttest.data.dart.Statement;
 import com.buffetttest.data.valuation.Metrics.Fin;
 import com.buffetttest.data.valuation.Metrics.Quarter;
 
@@ -136,7 +137,7 @@ class MetricsTest {
 				r("CF", "ifrs-full_InterestPaidClassifiedAsOperatingActivities", "이자의 지급", "-10", "-8"),
 				r("CF", "ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "유형자산의 취득", "-40", "-30"),
 				r("CF", "ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities", "무형자산의 취득", "-7", ""));
-		Fin f = Metrics.fin("FY2025", st, "thstrm_amount", "thstrm_amount", "thstrm_amount");
+		Fin f = Metrics.fin("FY2025", new Statement(st), "thstrm_amount", "thstrm_amount", "thstrm_amount");
 		assertTrue(f.controlling());
 		assertEquals(80L, f.ni());
 		assertEquals(900L, f.eqOwn()); // 지배주주 자본이 없으면 자본총계
@@ -144,7 +145,7 @@ class MetricsTest {
 		assertEquals(110L, f.pretax());
 		assertEquals(10L, f.interestPaid());
 		assertEquals(47L, f.capex()); // 유형 40 + 무형 7
-		Fin prior = Metrics.fin("FY2024", st, "frmtrm_amount", "frmtrm_amount", "frmtrm_amount");
+		Fin prior = Metrics.fin("FY2024", new Statement(st), "frmtrm_amount", "frmtrm_amount", "frmtrm_amount");
 		assertEquals(55L, prior.ni());
 		assertEquals(30L, prior.capex());
 	}
@@ -167,17 +168,17 @@ class MetricsTest {
 	void 분기_단독은_석_달_값과_전년_동기이고_4분기는_사업연도에서_3분기_누계를_뺀다() {
 		List<Map<String, String>> q3 = List.of(Map.of("sj_div", "IS", "account_id", "dart_OperatingIncomeLoss", "account_nm", "영업이익",
 				"thstrm_amount", "30", "thstrm_add_amount", "80", "frmtrm_q_amount", "20", "frmtrm_add_amount", "60"));
-		Quarter q = Metrics.quarter(new Reports.Period(2025, 9), q3, null);
+		Quarter q = Metrics.quarter(new Reports.Period(2025, 9), new Statement(q3), null);
 		assertEquals("2025Q3", q.period());
 		assertEquals(30L, q.now().op());
 		assertEquals(20L, q.prior().op());
 		List<Map<String, String>> fy = List.of(r("IS", "dart_OperatingIncomeLoss", "영업이익", "110", "75"));
-		Quarter q4 = Metrics.quarter(new Reports.Period(2025, 12), fy, q3);
+		Quarter q4 = Metrics.quarter(new Reports.Period(2025, 12), new Statement(fy), new Statement(q3));
 		assertEquals("2025Q4", q4.period());
 		assertEquals(30L, q4.now().op()); // 110 − 80
 		assertEquals(15L, q4.prior().op()); // 75 − 60
 		List<Map<String, String>> q1 = List.of(Map.of("sj_div", "IS", "account_id", "dart_OperatingIncomeLoss", "account_nm", "영업이익",
 				"thstrm_amount", "40", "frmtrm_add_amount", "35"));
-		assertEquals(35L, Metrics.quarter(new Reports.Period(2026, 3), q1, null).prior().op()); // 1분기 전년 동기는 누계 필드만 있는 회사
+		assertEquals(35L, Metrics.quarter(new Reports.Period(2026, 3), new Statement(q1), null).prior().op()); // 1분기 전년 동기는 누계 필드만 있는 회사
 	}
 }
