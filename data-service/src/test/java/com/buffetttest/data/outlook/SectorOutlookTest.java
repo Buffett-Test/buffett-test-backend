@@ -25,7 +25,7 @@ class SectorOutlookTest {
 
 	@Test
 	void 기간은_asOf_직전_7일이고_asOf_전에_공개된_것만() {
-		SectorOutlook.Window w = new SectorOutlook.Window(AS_OF);
+		Window w = new Window(AS_OF);
 		assertEquals("2026-12-12", w.from());
 		assertEquals("2026-12-18", w.to());
 		assertTrue(w.has("2026-12-12"));
@@ -50,7 +50,7 @@ class SectorOutlookTest {
 				"title", "Implementation of Certain Controls on Critical Quantum and Semiconductor Technologies",
 				"summary", "BIS is amending the EAR ...", "publishedAt", "2026-12-15",
 				"url", "https://www.federalregister.gov/documents/2026/12/15/x")),
-				SectorOutlook.register(body, new SectorOutlook.Window(AS_OF), null));
+				FederalRegister.register(body, new Window(AS_OF), null));
 	}
 
 	@Test
@@ -63,9 +63,9 @@ class SectorOutlookTest {
 				  {"title": "Granting Pardon to Joe Louis", "abstract": null, "publication_date": "2026-12-15", "html_url": "d"},
 				  {"title": "Adjusting Imports of Semiconductors Into the United States", "abstract": null, "publication_date": "2026-12-15", "html_url": "e"}
 				]}""");
-		SectorOutlook.Window w = new SectorOutlook.Window(AS_OF);
-		assertEquals(List.of("a", "e"), SectorOutlook.register(body, w, "semiconductor").stream().map(i -> i.get("url")).toList());
-		assertEquals(List.of("a", "b", "e"), SectorOutlook.register(body, w, null).stream().map(i -> i.get("url")).toList());
+		Window w = new Window(AS_OF);
+		assertEquals(List.of("a", "e"), FederalRegister.register(body, w, "semiconductor").stream().map(i -> i.get("url")).toList());
+		assertEquals(List.of("a", "b", "e"), FederalRegister.register(body, w, null).stream().map(i -> i.get("url")).toList());
 	}
 
 	@Test
@@ -81,28 +81,28 @@ class SectorOutlookTest {
 		assertEquals(List.of(Map.of("kind", "SEC_FILING", "title", "NVIDIA CORP 8-K: 실적 발표(2.02)", "publishedAt", "2026-12-17T06:20:00+09:00",
 				"url", "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000199/nvda-20261216.htm",
 				"folder", "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000199/")),
-				SectorOutlook.filings(body, "1045810", new SectorOutlook.Window(AS_OF)));
+				SecFilings.filings(body, "1045810", new Window(AS_OF)));
 	}
 
 	@Test
 	void 공시_첨부_보도자료는_ex99나_보도자료_이름의_파일() {
 		JsonNode index = json("""
 				{"directory": {"item": [{"name": "nvda-20261216.htm"}, {"name": "R1.htm"}, {"name": "nvda-20261216xex991.htm"}]}}""");
-		assertEquals("nvda-20261216xex991.htm", SectorOutlook.exhibit(index, "nvda-20261216.htm"));
+		assertEquals("nvda-20261216xex991.htm", SecFilings.exhibit(index, "nvda-20261216.htm"));
 		JsonNode nvda = json("""
 				{"directory": {"item": [{"name": "0001045810-26-000088-index.html"}, {"name": "nvda-20261117.htm"}, {"name": "q3fy27cfocommentary.htm"},
 				  {"name": "q3fy27pr.htm"}, {"name": "R1.htm"}, {"name": "supplementalfinancialinfor.htm"}]}}""");
-		assertEquals("q3fy27pr.htm", SectorOutlook.exhibit(nvda, "nvda-20261117.htm"));
-		assertNull(SectorOutlook.exhibit(json("{\"directory\": {\"item\": [{\"name\": \"a.htm\"}, {\"name\": \"R2.htm\"}]}}"), "a.htm"));
+		assertEquals("q3fy27pr.htm", SecFilings.exhibit(nvda, "nvda-20261117.htm"));
+		assertNull(SecFilings.exhibit(json("{\"directory\": {\"item\": [{\"name\": \"a.htm\"}, {\"name\": \"R2.htm\"}]}}"), "a.htm"));
 	}
 
 	@Test
 	void 발췌는_태그와_스크립트를_지우고_길이를_자른다() {
 		String html = "<html><style>p{}</style><script>x()</script><p>Revenue&nbsp;of $57.0&#160;billion,</p>\n<p>up 62% &amp; record</p></html>";
-		assertEquals("Revenue of $57.0 billion, up 62% & record", SectorOutlook.text(html, 100));
-		assertEquals("Revenue of", SectorOutlook.text(html, 10));
-		assertEquals("• Revenue — Nov. 17, 2026 ’", SectorOutlook.text("&#8226; Revenue &#8212; Nov. 17, 2026 &#x2019;", 100));
-		assertEquals("$57.0", SectorOutlook.text("&#36;57.0", 100));
+		assertEquals("Revenue of $57.0 billion, up 62% & record", Markup.text(html, 100));
+		assertEquals("Revenue of", Markup.text(html, 10));
+		assertEquals("• Revenue — Nov. 17, 2026 ’", Markup.text("&#8226; Revenue &#8212; Nov. 17, 2026 &#x2019;", 100));
+		assertEquals("$57.0", Markup.text("&#36;57.0", 100));
 	}
 
 	@Test
@@ -123,7 +123,7 @@ class SectorOutlookTest {
 				</channel></rss>""";
 		assertEquals(List.of(Map.of("kind", "US_DOD_NEWS", "title", "U.S. Strikes Iran-Backed Militia", "summary", "Forces struck targets.",
 				"publishedAt", "2026-12-18T00:00:00+09:00", "url", "https://www.defense.gov/a")),
-				SectorOutlook.rss(xml, SectorOutlook.GEO, new SectorOutlook.Window(AS_OF)));
+				DefenseNews.rss(xml, DefenseNews.GEO, new Window(AS_OF)));
 	}
 
 	@Test
@@ -141,16 +141,16 @@ class SectorOutlookTest {
 						"url", "https://www.eia.gov/dnav/pet/pet_pri_spt_s1_w.htm"),
 				Map.of("kind", "EIA_PRICE", "title", "브렌트 현물 주간 평균 74.5달러/배럴 (전주 대비 0.0%)", "publishedAt", "2026-12-11",
 						"url", "https://www.eia.gov/dnav/pet/pet_pri_spt_s1_w.htm")),
-				SectorOutlook.oil(body, new SectorOutlook.Window(AS_OF)));
+				OilPrices.oil(body, new Window(AS_OF)));
 	}
 
 	@Test
 	void 같은_문서는_하나만_남기고_최신순() {
-		Map<String, Object> wti = SectorOutlook.item("EIA_PRICE", "WTI", null, "2026-12-11", "https://www.eia.gov/x");
-		Map<String, Object> brent = SectorOutlook.item("EIA_PRICE", "브렌트", null, "2026-12-11", "https://www.eia.gov/x");
-		Map<String, Object> rule = SectorOutlook.item("US_FEDERAL_REGISTER", "rule", null, "2026-12-15", "https://fr/1");
-		Map<String, Object> again = SectorOutlook.item("US_FEDERAL_REGISTER", "rule", null, "2026-12-15", "https://fr/1");
-		assertEquals(List.of(rule, wti, brent), SectorOutlook.merge(List.of(wti, rule, brent, again)));
+		Map<String, Object> wti = OutlookItems.item("EIA_PRICE", "WTI", null, "2026-12-11", "https://www.eia.gov/x");
+		Map<String, Object> brent = OutlookItems.item("EIA_PRICE", "브렌트", null, "2026-12-11", "https://www.eia.gov/x");
+		Map<String, Object> rule = OutlookItems.item("US_FEDERAL_REGISTER", "rule", null, "2026-12-15", "https://fr/1");
+		Map<String, Object> again = OutlookItems.item("US_FEDERAL_REGISTER", "rule", null, "2026-12-15", "https://fr/1");
+		assertEquals(List.of(rule, wti, brent), OutlookItems.merge(List.of(wti, rule, brent, again)));
 	}
 
 	static String ecos(String... timeValue) {
@@ -165,22 +165,22 @@ class SectorOutlookTest {
 	@Test
 	void 업종_BSI는_마감_전에_발표된_달까지_전월과_비교한다() {
 		// 11월 조사(11월 실적·12월 전망)는 11월 말 발표 → 12/19 마감에 쓴다. 12월 실적은 12월 말 발표라 뺀다
-		SectorOutlook.Window w = new SectorOutlook.Window(AS_OF);
-		assertEquals(List.of(SectorOutlook.item("ECOS_BSI", "한국은행 업종별 BSI 전자·영상·통신장비 2026-11 업황 실적 85 (전월 대비 -11)", null,
-				"2026-11-30", SectorOutlook.ECOS_PAGE)), SectorOutlook.bsi(json(ecos("202609", "90", "202610", "96", "202611", "85", "202612", "70")), w, false));
-		assertEquals(List.of(SectorOutlook.item("ECOS_BSI", "한국은행 업종별 BSI 전자·영상·통신장비 2026-12 업황 전망 86 (전월 대비 +1)", null,
-				"2026-11-30", SectorOutlook.ECOS_PAGE)), SectorOutlook.bsi(json(ecos("202610", "96", "202611", "85", "202612", "86", "202701", "99")), w, true));
-		assertEquals(List.of(), SectorOutlook.bsi(json("{\"RESULT\": {\"CODE\": \"INFO-200\"}}"), w, false));
-		assertThrows(IllegalStateException.class, () -> SectorOutlook.bsi(json("{\"RESULT\": {\"CODE\": \"ERROR-100\"}}"), w, false));
+		Window w = new Window(AS_OF);
+		assertEquals(List.of(OutlookItems.item("ECOS_BSI", "한국은행 업종별 BSI 전자·영상·통신장비 2026-11 업황 실적 85 (전월 대비 -11)", null,
+				"2026-11-30", BusinessSurvey.ECOS_PAGE)), BusinessSurvey.bsi(json(ecos("202609", "90", "202610", "96", "202611", "85", "202612", "70")), w, false));
+		assertEquals(List.of(OutlookItems.item("ECOS_BSI", "한국은행 업종별 BSI 전자·영상·통신장비 2026-12 업황 전망 86 (전월 대비 +1)", null,
+				"2026-11-30", BusinessSurvey.ECOS_PAGE)), BusinessSurvey.bsi(json(ecos("202610", "96", "202611", "85", "202612", "86", "202701", "99")), w, true));
+		assertEquals(List.of(), BusinessSurvey.bsi(json("{\"RESULT\": {\"CODE\": \"INFO-200\"}}"), w, false));
+		assertThrows(IllegalStateException.class, () -> BusinessSurvey.bsi(json("{\"RESULT\": {\"CODE\": \"ERROR-100\"}}"), w, false));
 	}
 
 	@Test
 	void 업종_BSI_대응() {
-		assertEquals("C2600", SectorOutlook.bsiIndustry("반도체"));
-		assertEquals("J5800", SectorOutlook.bsiIndustry("게임"));
-		assertNull(SectorOutlook.bsiIndustry("은행"));
-		assertNull(SectorOutlook.bsiIndustry(null));
-		assertTrue(SectorOutlook.sectors().contains("음식료·담배"), "BSI만 있는 섹터도 미리 받아 둔다");
+		assertEquals("C2600", Sector.of("반도체").bsiIndustry());
+		assertEquals("J5800", Sector.of("게임").bsiIndustry());
+		assertNull(Sector.of("은행").bsiIndustry());
+		assertNull(Sector.of(null).bsiIndustry());
+		assertTrue(Sector.names().contains("음식료·담배"), "BSI만 있는 섹터도 미리 받아 둔다");
 	}
 
 	static String news(String title, String kogl, String approved) {
@@ -195,12 +195,12 @@ class SectorOutlookTest {
 				+ news("HBM 반도체 수출 사상 최대", "1", "12/17/2026 17:24:00") + news("주택연금 제도 개선", "1", "12/17/2026 10:00:00")
 				+ news("반도체 특화단지 지정", "4", "12/16/2026 10:00:00") + news("미국 관세 대응 회의", "1", "12/15/2026 09:00:00")
 				+ news("반도체 지원 확대", "1", "12/19/2026 10:00:00") + "</body></response>";
-		List<Map<String, Object>> got = SectorOutlook.policyNews(xml, SectorOutlook.newsKeywords("반도체"), new SectorOutlook.Window(AS_OF));
+		List<Map<String, Object>> got = PolicyNews.policyNews(xml, PolicyNews.keywords(Sector.of("반도체")), new Window(AS_OF));
 		assertEquals(List.of("HBM 반도체 수출 사상 최대", "미국 관세 대응 회의"), got.stream().map(i -> i.get("title")).toList());
-		assertEquals(SectorOutlook.item("KR_POLICY_NEWS", "HBM 반도체 수출 사상 최대", "[산업통상부] 부제 본문 & 내용", "2026-12-17T17:24:00+09:00",
+		assertEquals(OutlookItems.item("KR_POLICY_NEWS", "HBM 반도체 수출 사상 최대", "[산업통상부] 부제 본문 & 내용", "2026-12-17T17:24:00+09:00",
 				"https://www.korea.kr/16"), got.get(0));
 		assertEquals(List.of(List.of("20261212", "20261214"), List.of("20261215", "20261217"), List.of("20261218", "20261218")),
-				SectorOutlook.newsChunks(new SectorOutlook.Window(AS_OF)));
+				PolicyNews.chunks(new Window(AS_OF)));
 	}
 
 	static String tenDay(String mon, String dt, String car, String parts) {
@@ -213,32 +213,32 @@ class SectorOutlookTest {
 		String xml = "<response><header><resultCode>00</resultCode></header><body><items>" + tenDay("202512", "01~10", "1,000,000", "400,000")
 				+ tenDay("202612", "01~10", "1,210,000", "380,000") + tenDay("202612", "01~20", "9,999,999", "9,999,999") + "</items></body></response>";
 		assertEquals(List.of(
-				SectorOutlook.item("KR_CUSTOMS_EXPORT", "관세청 승용차 수출 2026-12 1~10일 12.1억 달러 (전년 같은 기간 대비 +21.0%)", null, "2026-12-10",
-						SectorOutlook.CUSTOMS_PAGE),
-				SectorOutlook.item("KR_CUSTOMS_EXPORT", "관세청 자동차부품 수출 2026-12 1~10일 3.8억 달러 (전년 같은 기간 대비 -5.0%)", null, "2026-12-10",
-						SectorOutlook.CUSTOMS_PAGE)),
-				SectorOutlook.tenDayExports(xml, SectorOutlook.tenDayFields("자동차·부품"), new SectorOutlook.Window(AS_OF)));
-		assertEquals(List.of(), SectorOutlook.tenDayFields("은행"));
+				OutlookItems.item("KR_CUSTOMS_EXPORT", "관세청 승용차 수출 2026-12 1~10일 12.1억 달러 (전년 같은 기간 대비 +21.0%)", null, "2026-12-10",
+						CustomsExports.PAGE),
+				OutlookItems.item("KR_CUSTOMS_EXPORT", "관세청 자동차부품 수출 2026-12 1~10일 3.8억 달러 (전년 같은 기간 대비 -5.0%)", null, "2026-12-10",
+						CustomsExports.PAGE)),
+				CustomsExports.tenDayExports(xml, Sector.of("자동차·부품").tenDayExports(), new Window(AS_OF)));
+		assertEquals(List.of(), Sector.of("은행").tenDayExports());
 	}
 
 	@Test
 	void 품목별_월간_수출은_공개된_최신_달을_전년_같은_달과_비교한다() {
-		SectorOutlook.Window w = new SectorOutlook.Window(AS_OF);
-		assertEquals("202611", SectorOutlook.hsMonth(w), "11월 확정치는 12월 15일 무렵 공개");
+		Window w = new Window(AS_OF);
+		assertEquals("202611", CustomsExports.hsMonth(w), "11월 확정치는 12월 15일 무렵 공개");
 		String now = "<response><header><resultCode>00</resultCode></header><body><items><item><expDlr>600000000</expDlr><year>2026.11</year></item>"
 				+ "<item><expDlr>220000000</expDlr><year>2026.11</year></item><item><expDlr>820000000</expDlr><year>총계</year></item></items></body></response>";
 		String before = "<response><header><resultCode>00</resultCode></header><body><items><item><expDlr>1000000000</expDlr><year>2025.11</year></item>"
 				+ "</items></body></response>";
-		assertEquals(List.of(SectorOutlook.item("KR_CUSTOMS_EXPORT", "관세청 리튬이온 축전지(HS 850760) 수출 2026-11 8.2억 달러 (전년 같은 달 대비 -18.0%)",
-				null, "2026-12-15", SectorOutlook.CUSTOMS_PAGE)), SectorOutlook.hsExport(now, before, "리튬이온 축전지", "850760", "202611"));
-		assertEquals(List.of(java.util.Map.entry("850760", "리튬이온 축전지")), SectorOutlook.hsCodes("2차전지"));
+		assertEquals(List.of(OutlookItems.item("KR_CUSTOMS_EXPORT", "관세청 리튬이온 축전지(HS 850760) 수출 2026-11 8.2억 달러 (전년 같은 달 대비 -18.0%)",
+				null, "2026-12-15", CustomsExports.PAGE)), CustomsExports.hsExport(now, before, new Sector.Hs("850760", "리튬이온 축전지"), "202611"));
+		assertEquals(List.of(new Sector.Hs("850760", "리튬이온 축전지")), Sector.of("2차전지").monthlyExports());
 	}
 
 	@Test
 	void 섹터_주제는_공통_주제를_함께_본다() {
-		assertTrue(SectorOutlook.topic("반도체").registerTerms().contains("semiconductor"));
-		assertTrue(SectorOutlook.topic("반도체").ciks().contains("1045810"));
-		assertEquals(List.of(), SectorOutlook.topic("음식료·담배").ciks());
-		assertEquals(List.of(), SectorOutlook.topic(null).registerTerms());
+		assertTrue(Sector.of("반도체").registerTerms().contains("semiconductor"));
+		assertTrue(Sector.of("반도체").ciks().contains("1045810"));
+		assertEquals(List.of(), Sector.of("음식료·담배").ciks());
+		assertEquals(List.of(), Sector.of(null).registerTerms());
 	}
 }

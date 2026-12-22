@@ -1,5 +1,6 @@
 package com.buffetttest.data.snapshot;
 
+import static com.buffetttest.data.JsonDoc.obj;
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 
@@ -10,7 +11,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -137,13 +137,5 @@ class SnapshotController {
 		} catch (RuntimeException ex) {
 			return null;
 		}
-	}
-
-	private static Map<String, Object> obj(Object... kv) {
-		Map<String, Object> m = new LinkedHashMap<>();
-		for (int i = 0; i < kv.length; i += 2) {
-			m.put((String) kv[i], kv[i + 1]);
-		}
-		return m;
 	}
 }

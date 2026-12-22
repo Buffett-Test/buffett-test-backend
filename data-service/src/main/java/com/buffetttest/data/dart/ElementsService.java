@@ -1,7 +1,7 @@
 package com.buffetttest.data.dart;
 
-import static com.buffetttest.data.dart.Elements.head;
-import static com.buffetttest.data.dart.Elements.obj;
+import static com.buffetttest.data.JsonDoc.head;
+import static com.buffetttest.data.JsonDoc.obj;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 
 import java.time.LocalDate;
@@ -106,26 +106,23 @@ public class ElementsService {
 		}
 
 		private List<Map<String, String>> use(JsonNode node, String label) {
-			return Elements.beforeDeadline(rows(node), baseDate, label, issues);
+			return Corrections.beforeDeadline(rows(node), baseDate, label, issues);
 		}
 
 		private List<Map<String, String>> periodicRows(String api, Period period) {
 			return use(periodic(api, corp, period), api + " " + period);
 		}
 
-		// 그 기간에 연결 재무가 없으면 별도로 대체(SEPARATE_FALLBACK)
-		private List<Map<String, String>> fin(Period period) {
-			String label = "fnlttSinglAcntAll " + period;
-			return Elements.beforeDeadline(
-					Elements.statementsOrSeparate(div -> rows(statements(corp, period, div)), fs, label, issues), baseDate, label, issues);
+		private Statement statement(Period period) {
+			return Statement.load(dart, corp, fs, period, baseDate, issues);
 		}
 
 		/** ① */
 		Map<String, Object> coreFinancials() {
 			String sLatest = ids.get(latest), sAnnual = ids.get(p.annual());
-			List<Map<String, String>> latestStatements = fin(latest);
-			List<Map<String, Object>> rows = Elements.coreRows(latest, latestStatements, fin(p.annual()),
-					prevQuarter == null ? List.of() : fin(prevQuarter));
+			Statement latestStatement = statement(latest);
+			List<Map<String, Object>> rows = CoreFinancials.rows(latest, latestStatement, statement(p.annual()),
+					prevQuarter == null ? Statement.EMPTY : statement(prevQuarter));
 			List<String> coreIds = new ArrayList<>(List.of(sLatest));
 			for (int i = 0; i < rows.size(); i++) {
 				Map<String, Object> r = rows.get(i);
@@ -140,7 +137,7 @@ public class ElementsService {
 			if (prevQuarter != null && ids.containsKey(prevQuarter)) {
 				coreIds.add(ids.get(prevQuarter));
 			}
-			Map<String, Object> core = head("E01", coreIds, latestStatements.isEmpty() ? "NOT_FOUND" : "PRESENT");
+			Map<String, Object> core = head("E01", coreIds, latestStatement.isEmpty() ? "NOT_FOUND" : "PRESENT");
 			core.put("rows", rows);
 			return core;
 		}
@@ -150,10 +147,10 @@ public class ElementsService {
 			List<Map<String, String>> dividendRows = periodicRows("alotMatter", latest);
 			List<Map<String, String>> bondRows = periodicRows("cprndNrdmpBlce", latest);
 			Map<String, Object> returns = head("E03", List.of(ids.get(latest)), "PRESENT");
-			returns.put("dividends", Elements.dividends(latest, dividendRows));
-			returns.put("capitalChanges", Elements.capitalChanges(periodicRows("irdsSttus", latest), since));
+			returns.put("dividends", ShareholderReturns.dividends(latest, dividendRows));
+			returns.put("capitalChanges", ShareholderReturns.capitalChanges(periodicRows("irdsSttus", latest), since));
 			returns.put("convertibles", null);
-			returns.put("bondsOutstanding", Elements.bondsOutstanding(bondRows));
+			returns.put("bondsOutstanding", ShareholderReturns.bondsOutstanding(bondRows));
 			fieldSources.put("/sections/shareholderReturns", List.of(ids.get(latest)));
 			return returns;
 		}
@@ -161,7 +158,7 @@ public class ElementsService {
 		/** ⑨ */
 		Map<String, Object> audit() {
 			String sAnnual = ids.get(p.annual());
-			Map<String, Object> auditBody = Elements.audit(periodicRows("accnutAdtorNmNdAdtOpinion", p.annual()),
+			Map<String, Object> auditBody = AuditOpinion.of(periodicRows("accnutAdtorNmNdAdtOpinion", p.annual()),
 					periodicRows("accnutAdtorNmNdAdtOpinion", latest));
 			Map<String, Object> audit = head("E09", List.of(sAnnual == null ? ids.get(latest) : sAnnual),
 					auditBody == null ? "NOT_FOUND" : "PRESENT");
@@ -179,20 +176,20 @@ public class ElementsService {
 		Map<String, Object> governance() {
 			Period holderAt = latest, changeAt = latest;
 			List<Map<String, String>> holderRows = periodicRows("hyslrSttus", latest);
-			if (Elements.blank(holderRows, "trmend_posesn_stock_qota_rt") && ids.containsKey(p.previous())) {
+			if (Governance.blank(holderRows, "trmend_posesn_stock_qota_rt") && ids.containsKey(p.previous())) {
 				holderAt = p.previous();
 				holderRows = periodicRows("hyslrSttus", holderAt);
 			}
 			List<Map<String, String>> changeRows = periodicRows("hyslrChgSttus", latest);
-			if (Elements.blank(changeRows, "qota_rt") && ids.containsKey(p.previous())) {
+			if (Governance.blank(changeRows, "qota_rt") && ids.containsKey(p.previous())) {
 				changeAt = p.previous();
 				changeRows = periodicRows("hyslrChgSttus", changeAt);
 			}
-			Map<String, Object> holder = Elements.largestHolder(holderRows);
+			Map<String, Object> holder = Governance.largestHolder(holderRows);
 			List<String> governanceIds = new ArrayList<>(new java.util.LinkedHashSet<>(List.of(ids.get(holderAt), ids.get(changeAt))));
 			Map<String, Object> governance = head("E12", governanceIds, holder == null ? "NOT_FOUND" : "PRESENT");
 			governance.put("largestHolder", holder);
-			governance.put("changes", Elements.holderChanges(changeRows, since));
+			governance.put("changes", Governance.changes(changeRows, since));
 			governance.put("relatedTransactions", null);
 			fieldSources.put("/sections/governance", governanceIds);
 			return governance;
@@ -205,7 +202,7 @@ public class ElementsService {
 			}
 			List<Map<String, String>> stakeRows = periodicRows("otrCprInvstmntSttus", p.holding());
 			List<Map<String, Object>> items = ElementsService.this.listedHoldings(stakeRows, p.holding());
-			boolean empty = stakeRows.stream().allMatch(r -> Elements.num(r.get("trmend_blce_acntbk_amount")) == null);
+			boolean empty = stakeRows.stream().allMatch(r -> DartValues.num(r.get("trmend_blce_acntbk_amount")) == null);
 			Map<String, Object> holdings = head("E15", List.of(ids.get(p.holding())), empty ? "NOT_FOUND" : items.isEmpty() ? "NONE" : "PRESENT");
 			holdings.put("items", items);
 			holdings.put("marketValueToMarketCap", null);
@@ -260,7 +257,7 @@ public class ElementsService {
 		if (p == null || p.holding() == null) {
 			return null;
 		}
-		List<Map<String, String>> rows = Elements.beforeDeadline(rows(periodic("otrCprInvstmntSttus", corp, p.holding())), baseDate,
+		List<Map<String, String>> rows = Corrections.beforeDeadline(rows(periodic("otrCprInvstmntSttus", corp, p.holding())), baseDate,
 				"otrCprInvstmntSttus " + p.holding(), new ArrayList<>());
 		return listedHoldings(rows, p.holding());
 	}
@@ -268,7 +265,7 @@ public class ElementsService {
 	private List<Map<String, Object>> listedHoldings(List<Map<String, String>> stakeRows, Period holding) {
 		String holdingEnd = holding.year() + (holding.month() == 6 ? "0630" : "1231");
 		ensurePrices(holdingEnd);
-		return Elements.listedHoldings(stakeRows, listedCompanies(holdingEnd)::get);
+		return ListedHoldings.items(stakeRows, listedCompanies(holdingEnd));
 	}
 
 	/** 기준일 이전 KRX 상장주식수가 없으면 가까운 거래일을 받아 둔다 (최대 열흘 전까지) */
@@ -291,19 +288,14 @@ public class ElementsService {
 	}
 
 	/** 정규화한 법인명 → 종목코드·상장주식수 */
-	private Map<String, Elements.Listed> listedCompanies(String date) {
-		return Elements.index(jdbc.sql("""
+	private ListedCompanies listedCompanies(String date) {
+		return ListedCompanies.of(jdbc.sql("""
 				SELECT c.stock_code, c.corp_name, k.list_shrs, k.bas_dd
 				FROM dart_corp c LEFT JOIN LATERAL (SELECT list_shrs, bas_dd FROM krx_daily k
 				    WHERE k.isu_cd = c.stock_code AND k.bas_dd <= ? ORDER BY bas_dd DESC LIMIT 1) k ON true""").param(date)
-				.query((rs, i) -> new Elements.Corp(rs.getString(2),
-						new Elements.Listed(rs.getString(1), rs.getObject(3) == null ? null : rs.getLong(3)), rs.getString(4)))
+				.query((rs, i) -> new ListedCompanies.Corp(rs.getString(2),
+						new ListedCompanies.Listed(rs.getString(1), rs.getObject(3) == null ? null : rs.getLong(3)), rs.getString(4)))
 				.list());
-	}
-
-	private JsonNode statements(String corp, Period p, String fs) {
-		return dart.get("fnlttSinglAcntAll", Map.of("corp_code", corp, "bsns_year", "" + p.year(),
-				"reprt_code", p.reprtCode(), "fs_div", fs), true);
 	}
 
 	private JsonNode periodic(String api, String corp, Period p) {

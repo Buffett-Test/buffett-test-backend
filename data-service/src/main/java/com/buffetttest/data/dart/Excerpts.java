@@ -1,6 +1,6 @@
 package com.buffetttest.data.dart;
 
-import static com.buffetttest.data.dart.Elements.obj;
+import static com.buffetttest.data.JsonDoc.obj;
 import static com.buffetttest.data.dart.ReportDocument.blocks;
 import static com.buffetttest.data.dart.ReportDocument.cut;
 import static com.buffetttest.data.dart.ReportDocument.linesOf;

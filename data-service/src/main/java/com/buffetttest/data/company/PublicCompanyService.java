@@ -1,6 +1,6 @@
 package com.buffetttest.data.company;
 
-import static com.buffetttest.data.dart.Elements.obj;
+import static com.buffetttest.data.JsonDoc.obj;
 import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 

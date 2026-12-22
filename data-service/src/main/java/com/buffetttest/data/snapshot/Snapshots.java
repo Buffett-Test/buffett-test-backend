@@ -1,5 +1,7 @@
 package com.buffetttest.data.snapshot;
 
+import static com.buffetttest.data.JsonDoc.obj;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -162,13 +164,5 @@ final class Snapshots {
 			return out;
 		}
 		return v;
-	}
-
-	private static Map<String, Object> obj(Object... kv) {
-		Map<String, Object> m = new LinkedHashMap<>();
-		for (int i = 0; i < kv.length; i += 2) {
-			m.put((String) kv[i], kv[i + 1]);
-		}
-		return m;
 	}
 }

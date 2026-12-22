@@ -1,6 +1,6 @@
 package com.buffetttest.data.label;
 
-import static com.buffetttest.data.dart.Elements.obj;
+import static com.buffetttest.data.JsonDoc.obj;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;

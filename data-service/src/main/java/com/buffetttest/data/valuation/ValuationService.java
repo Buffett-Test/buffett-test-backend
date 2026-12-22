@@ -1,8 +1,7 @@
 package com.buffetttest.data.valuation;
 
-import static com.buffetttest.data.dart.DartClient.rows;
-import static com.buffetttest.data.dart.Elements.head;
-import static com.buffetttest.data.dart.Elements.obj;
+import static com.buffetttest.data.JsonDoc.head;
+import static com.buffetttest.data.JsonDoc.obj;
 import static org.springframework.http.HttpStatus.CONFLICT;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 
@@ -20,7 +19,6 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.web.server.ResponseStatusException;
 import com.buffetttest.data.dart.CompanyReports;
 import com.buffetttest.data.dart.DartClient;
-import com.buffetttest.data.dart.Elements;
 import com.buffetttest.data.dart.ElementsService;
 import com.buffetttest.data.dart.Industry;
 import com.buffetttest.data.krx.Krx;
@@ -31,6 +29,7 @@ import com.buffetttest.data.valuation.Metrics.Fin;
 import com.buffetttest.data.valuation.Metrics.Quarter;
 import com.buffetttest.data.dart.Reports.Period;
 import com.buffetttest.data.dart.Reports.Report;
+import com.buffetttest.data.dart.Statement;
 
 
 // A02: 시세·가치지표(valuation, E16)와 시세 추이(priceHistory, E17). 스냅샷 조립(A03)과 사전 선별(B02)이 쓴다.
@@ -154,40 +153,37 @@ public class ValuationService {
 		}
 
 		/** 그 기간의 전체 재무제표. 처음 읽은 접수번호에 출처 ID를 붙인다 */
-		private List<Map<String, String>> statements(Period period) {
-			String label = "fnlttSinglAcntAll " + period;
-			List<Map<String, String>> rows = Elements.beforeDeadline(Elements.statementsOrSeparate(div -> rows(dart.get("fnlttSinglAcntAll",
-					Map.of("corp_code", reports.corp(), "bsns_year", "" + period.year(), "reprt_code", period.reprtCode(), "fs_div", div), true)),
-					reports.fs(), label, issues), baseDate, label, issues);
-			String no = rows.isEmpty() ? null : rows.getFirst().get("rcept_no");
+		private Statement statement(Period period) {
+			Statement statement = Statement.load(dart, reports.corp(), reports.fs(), period, baseDate, issues);
+			String no = statement.rceptNo();
 			if (no != null && !ids.containsKey(no)) {
 				ids.put(no, "S" + (sources.size() + 1));
 				Report r = reports.got().getOrDefault(period, new Report(no, "사업보고서 (" + period + ")", no.substring(0, 8)));
 				sources.add(ElementsService.source(ids.get(no), period, r));
 			}
-			return rows;
+			return statement;
 		}
 
 		/** 연간 5개 사업연도: 최신 사업보고서(t, t−1, t−2) + t−3 사업보고서(t−3, t−4) */
 		List<Fin> annualYears() {
 			Period fy = reports.picked().annual(), old = new Period(fy.year() - 3, 12);
-			List<Map<String, String>> annual = statements(fy);
-			List<Map<String, String>> older = statements(old);
+			Statement annual = statement(fy);
+			Statement older = statement(old);
 			List<Fin> years = new ArrayList<>();
 			addYears(years, fy, annual, new String[][] {{"thstrm_amount", "0"}, {"frmtrm_amount", "1"}, {"bfefrmtrm_amount", "2"}});
 			// t−3 사업보고서 재무가 OpenDART에 없으면(예: KB금융 2022) t−2 사업보고서의 전기·전전기 열로 채운다
 			String[][] olderCols = {{"thstrm_amount", "3"}, {"frmtrm_amount", "4"}};
 			if (older.isEmpty()) {
-				older = statements(new Period(fy.year() - 2, 12));
+				older = statement(new Period(fy.year() - 2, 12));
 				olderCols = new String[][] {{"frmtrm_amount", "3"}, {"bfefrmtrm_amount", "4"}};
 			}
 			addYears(years, fy, older, olderCols);
 			return years;
 		}
 
-		private static void addYears(List<Fin> years, Period fy, List<Map<String, String>> rows, String[][] cols) {
+		private static void addYears(List<Fin> years, Period fy, Statement statement, String[][] cols) {
 			for (String[] c : cols) {
-				Fin f = Metrics.fin("FY" + (fy.year() - Integer.parseInt(c[1])), rows, c[0], c[0], c[0]);
+				Fin f = Metrics.fin("FY" + (fy.year() - Integer.parseInt(c[1])), statement, c[0], c[0], c[0]);
 				if (f.revenue() != null || f.equity() != null) {
 					years.add(f);
 				}
@@ -204,7 +200,7 @@ public class ValuationService {
 			Period latest = reports.picked().latest();
 			Fin ttm = years.isEmpty() ? null : years.getFirst();
 			if (latest.month() != 12) {
-				List<Map<String, String>> q = statements(latest);
+				Statement q = statement(latest);
 				String cumIs = latest.month() == 3 ? "thstrm_amount" : "thstrm_add_amount";
 				Fin cum = Metrics.fin(latestLabel(), q, cumIs, "thstrm_amount", "thstrm_amount");
 				Fin prior = Metrics.fin((latest.year() - 1) + "Q" + latest.month() / 3, q, "frmtrm_add_amount", null, "frmtrm_amount");
@@ -222,8 +218,8 @@ public class ValuationService {
 			Period qp = reports.picked().latest();
 			for (int i = 0; i < 4; i++) {
 				Period q3 = new Period(qp.year(), 9);
-				quarters.add(reports.got().containsKey(qp) ? Metrics.quarter(qp, statements(qp),
-						qp.month() == 12 && reports.got().containsKey(q3) ? statements(q3) : null)
+				quarters.add(reports.got().containsKey(qp) ? Metrics.quarter(qp, statement(qp),
+						qp.month() == 12 && reports.got().containsKey(q3) ? statement(q3) : null)
 						: new Quarter(qp.year() + "Q" + qp.month() / 3, new Metrics.Flow(null, null, null), new Metrics.Flow(null, null, null)));
 				qp = qp.month() == 3 ? new Period(qp.year() - 1, 12) : new Period(qp.year(), qp.month() - 3);
 			}
