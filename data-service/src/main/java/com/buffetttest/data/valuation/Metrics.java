@@ -253,7 +253,29 @@ final class Metrics {
 					.forEach(m -> withhold(m, "최근 4분기에 연결과 별도 재무가 섞임", BASIS_MIXED));
 		}
 		screening.addAll(quarterTrend(quarters, latestPeriod, Scope.of(ttm)));
-		return obj("screeningMetrics", screening, "annualMetrics", annualMetrics(cap, annual));
+		return obj("screeningMetrics", screening, "annualMetrics", annualMetrics(cap, annual),
+				"annualHistory", annualHistory(annual));
+	}
+
+	/**
+	 * 연도별 실적(최대 5개 사업연도, 최근 연도부터). 여러 해 지표가 쓴 값 그대로이고 필드 이름은 coreFinancials 행과 같다.
+	 * missing: 값이 없는 필드와 사유. 별도 재무는 지배주주 몫을 나누지 않으므로 넣지 않는다
+	 */
+	static List<Map<String, Object>> annualHistory(List<Fin> annual) {
+		return annual.stream().map(f -> {
+			Map<String, Object> row = obj("period", f.period(), "periodType", "FY", "consolidation", f.separate() ? "SEPARATE" : "CONSOLIDATED",
+					"revenue", f.revenue(), "operatingIncome", f.op(), "netIncome", f.ni().total(), "netIncomeControlling", f.ni().own(),
+					"totalEquity", f.equity().total(), "equityControlling", f.equity().own(), "cfo", f.cfo(), "capex", f.capex());
+			List<Map<String, Object>> missing = new ArrayList<>();
+			row.forEach((field, value) -> {
+				Owned owned = field.equals("netIncomeControlling") ? f.ni() : field.equals("equityControlling") ? f.equity() : null;
+				if (value == null && !(owned != null && f.separate())) {
+					missing.add(obj("field", field, "reasonCode", owned != null && owned.total() != null ? ATTRIBUTION_MISSING : VALUE_MISSING));
+				}
+			});
+			row.put("missing", missing);
+			return row;
+		}).toList();
 	}
 
 	/** annualMetrics: 최근 확정 사업연도. 연간 재무가 없으면 비어 있다 */
