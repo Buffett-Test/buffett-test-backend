@@ -29,9 +29,6 @@ class DailyQuote {
 	/** A Monday, so that days since then divide into weeks. */
 	private static final LocalDate FIRST_MONDAY = LocalDate.of(2026, 1, 5);
 
-	/** Six weeks. With fewer the same quotes would come back too soon, so nothing is sent yet. */
-	static final int MIN_QUOTES = 30;
-
 	private final TelegramClient telegram;
 	private final String chatId;
 	private final Clock clock;
@@ -52,8 +49,8 @@ class DailyQuote {
 	@Scheduled(cron = "0 55 8 * * MON-FRI", zone = KST)
 	void send() {
 		List<Quote> all = quotes.get();
-		if (all.size() < MIN_QUOTES || !telegram.configured() || chatId.isEmpty()) {
-			log.info("Daily quote not sent: {} of {} quotes ready, or no bot token or channel", all.size(), MIN_QUOTES);
+		if (all.isEmpty() || !telegram.configured() || chatId.isEmpty()) {
+			log.info("Daily quote not sent: no quotes, bot token or channel");
 			return;
 		}
 		TelegramClient.Result result = telegram.sendSilently(chatId,

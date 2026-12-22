@@ -2,6 +2,7 @@ package com.buffetttest.notification.quote;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.URI;
 import java.util.List;
@@ -50,21 +51,32 @@ class QuoteStorePostgresTest {
 	}
 
 	@Test
-	void theMigrationHoldsOneHundredCandidatesOfWhichOnlyTheChosenOneIsSent() {
+	void everyCandidateWithACheckedSourceIsSentAndTheOthersAreNot() {
+		List<Quote> ready = store.ready();
 		assertEquals(100, count("true"));
-		assertEquals(90, count("source_checked"));
-		assertEquals(100, jdbc.sql("SELECT count(DISTINCT gist) FROM daily_quote").query(Integer.class).single());
-		// A summary is never sent as if it were the author's words.
-		assertEquals(List.of(new Quote("썰물이 빠져야 누가 벌거벗고 헤엄치고 있었는지 알 수 있다.", "워런 버핏",
-				"버크셔 해서웨이 주주서한(2001)")), store.ready());
+		assertEquals(90, ready.size());
+		assertEquals(count("source_checked"), ready.size());
+		assertEquals(90, ready.stream().map(Quote::text).distinct().count());
 	}
 
 	@Test
-	void aCandidateIsSentOnceItsTextIsFilledInAndTheOrderFollowsTheId() {
+	void onlyTheChosenTextIsAQuotationAndTheRestAreParaphrasesWithALink() {
+		List<Quote> ready = store.ready();
+		assertEquals(List.of(new Quote("썰물이 빠져야 누가 벌거벗고 헤엄치고 있었는지 알 수 있다.", true, "워런 버핏",
+				"버크셔 해서웨이 주주서한(2001)", "https://www.berkshirehathaway.com/2001ar/2001letter.html")),
+				ready.stream().filter(Quote::quoted).toList());
+		for (Quote quote : ready) {
+			assertTrue(quote.text().endsWith("다.") && !quote.text().contains("["), quote.toString());
+			assertTrue(quote.url().startsWith("https://"), quote.toString());
+		}
+	}
+
+	@Test
+	void fillingInATextTurnsThatParaphraseIntoAQuotationInItsPlace() {
+		Quote before = store.ready().get(1);
 		fill(2, "둘째 문장");
-		fill(1, "첫 문장");
-		assertEquals(List.of("첫 문장", "둘째 문장"), store.ready().stream().map(Quote::text).limit(2).toList());
-		assertEquals(3, store.ready().size());
+		assertEquals(new Quote("둘째 문장", true, before.author(), before.source(), before.url()), store.ready().get(1));
+		assertEquals(90, store.ready().size());
 	}
 
 	@Test

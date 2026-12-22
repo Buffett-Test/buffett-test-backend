@@ -64,9 +64,23 @@ class DailyQuoteTest {
 
 	@Test
 	void thePostIsTheQuoteItsAuthorAndSourceWithoutTheNotice() {
-		Quote quote = new Quote("시험 문장", "시험 인물", "시험 책(2000)");
+		Quote quote = new Quote("시험 문장", true, "시험 인물", "시험 책(2000)", "https://example.invalid/a");
 		assertEquals("오늘의 명언\n\n\"시험 문장\"\n— 시험 인물, 시험 책(2000)", quote.message());
 		assertFalse(quote.message().contains(Notice.TEXT));
+	}
+
+	@Test
+	void aParaphraseSaysSoAndIsNotPutInQuotationMarks() {
+		String message = new Quote("풀어 쓴 문장.", false, "시험 인물", "시험 책(2000)", "https://example.invalid/a").message();
+		assertEquals("오늘의 투자 한마디\n\n풀어 쓴 문장.\n\n시험 인물, 시험 책(2000)의 내용을 풀어 씀\n원문: https://example.invalid/a",
+				message);
+		assertFalse(message.contains(Notice.TEXT));
+	}
+
+	@Test
+	void aParaphraseWithoutALinkLeavesTheLinkLineOut() {
+		assertEquals("오늘의 투자 한마디\n\n풀어 쓴 문장.\n\n시험 인물, 시험 책(2000)의 내용을 풀어 씀",
+				new Quote("풀어 쓴 문장.", false, "시험 인물", "시험 책(2000)", null).message());
 	}
 
 	@Test
@@ -77,9 +91,8 @@ class DailyQuoteTest {
 	}
 
 	@Test
-	void nothingIsSentWithoutEnoughQuotesATokenOrAChannel() {
+	void nothingIsSentWithoutQuotesATokenOrAChannel() {
 		service(List.of(), CHANNEL).send();
-		service(quotes(29), CHANNEL).send();
 		service(ENOUGH, " ").send();
 		when(telegram.configured()).thenReturn(false);
 		service(ENOUGH, CHANNEL).send();
@@ -142,7 +155,7 @@ class DailyQuoteTest {
 	}
 
 	private static List<Quote> quotes(int size) {
-		return IntStream.range(0, size).mapToObj(i -> new Quote("문장 " + i, "인물", "출처")).toList();
+		return IntStream.range(0, size).mapToObj(i -> new Quote("문장 " + i, false, "인물", "출처", null)).toList();
 	}
 
 	private static List<LocalDate> weekdays(int count) {
