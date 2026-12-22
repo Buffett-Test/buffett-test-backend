@@ -21,7 +21,7 @@ final class CoreFinancials {
 			return field == null ? null : st.pick(a, field);
 		};
 		Long capex = cf == null ? null : st.capex(cf);
-		return obj("period", period, "periodType", type,
+		Map<String, Object> row = obj("period", period, "periodType", type, "consolidation", null,
 				"revenue", f.apply(Account.REVENUE), "operatingIncome", f.apply(Account.OP),
 				"netIncome", f.apply(Account.NI), "netIncomeControlling", f.apply(Account.NI_OWN),
 				"totalAssets", f.apply(Account.ASSETS), "totalLiabilities", f.apply(Account.DEBT),
@@ -29,6 +29,11 @@ final class CoreFinancials {
 				"cfo", f.apply(Account.CFO), "cfi", f.apply(Account.CFI), "cff", f.apply(Account.CFF),
 				"capex", capex,
 				"cash", f.apply(Account.CASH), "borrowings", bs == null ? null : st.borrowings(bs));
+		// 워커는 기간만 있는 행을 값 없는 행으로 고른다. 재무가 없으면 연결·별도도 비운다
+		if (row.entrySet().stream().anyMatch(e -> !e.getKey().startsWith("period") && e.getValue() != null)) {
+			row.put("consolidation", st.separate() ? "SEPARATE" : "CONSOLIDATED");
+		}
+		return row;
 	}
 
 	/**

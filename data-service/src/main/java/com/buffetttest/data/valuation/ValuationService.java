@@ -123,8 +123,7 @@ public class ValuationService {
 		Valuing v = new Valuing(stockCode, requested, asOf);
 		List<Fin> years = v.annualYears();
 		Fin ttm = v.trailingTwelveMonths(years);
-		Map<String, Object> metrics = Metrics.build((Long) v.market.get("marketCap"), ttm, v.latestLabel(), years, v.lastFourQuarters(),
-				v.reports.consolidated() ? "연결" : "별도");
+		Map<String, Object> metrics = Metrics.build((Long) v.market.get("marketCap"), ttm, v.latestLabel(), years, v.lastFourQuarters());
 		return v.document(metrics);
 	}
 
@@ -184,7 +183,7 @@ public class ValuationService {
 		private static void addYears(List<Fin> years, Period fy, Statement statement, String[][] cols) {
 			for (String[] c : cols) {
 				Fin f = Metrics.fin("FY" + (fy.year() - Integer.parseInt(c[1])), statement, c[0], c[0], c[0]);
-				if (f.revenue() != null || f.equity() != null) {
+				if (f.revenue() != null || f.equity().total() != null) {
 					years.add(f);
 				}
 			}
@@ -220,7 +219,7 @@ public class ValuationService {
 				Period q3 = new Period(qp.year(), 9);
 				quarters.add(reports.got().containsKey(qp) ? Metrics.quarter(qp, statement(qp),
 						qp.month() == 12 && reports.got().containsKey(q3) ? statement(q3) : null)
-						: new Quarter(qp.year() + "Q" + qp.month() / 3, new Metrics.Flow(null, null, null), new Metrics.Flow(null, null, null)));
+						: new Quarter(qp.year() + "Q" + qp.month() / 3, Metrics.Flow.NONE, Metrics.Flow.NONE));
 				qp = qp.month() == 3 ? new Period(qp.year() - 1, 12) : new Period(qp.year(), qp.month() - 3);
 			}
 			return quarters;

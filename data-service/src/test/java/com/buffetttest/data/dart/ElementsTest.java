@@ -128,6 +128,15 @@ class ElementsTest {
 	}
 
 	@Test
+	void 재무_행마다_연결_별도를_적고_값이_없는_행은_비운다() {
+		var q = new Statement(List.of(acc("IS", "ifrs-full_Revenue", "매출액", "70", "200", "", "180")));
+		var annual = new Statement(List.of(acc("IS", "ifrs-full_Revenue", "매출액", "250", "", "", "")), true);
+		var rows = CoreFinancials.rows(new Period(2026, 9), q, annual, Statement.EMPTY);
+		assertEquals(java.util.Arrays.asList("CONSOLIDATED", "CONSOLIDATED", "CONSOLIDATED", "SEPARATE", null),
+				rows.stream().map(r -> r.get("consolidation")).toList());
+	}
+
+	@Test
 	void 감사의견과_계속기업() {
 		var annual = List.of(Map.of("bsns_year", "제57기\n(당기)", "adt_opinion", "적정의견", "adtor", "삼정회계법인",
 				"emphs_matter", "해당사항 없음", "core_adt_matter", "1. 재고 평가\n2. 매출 인식", "adt_reprt_spcmnt_matter", "-"));
@@ -193,12 +202,12 @@ class ElementsTest {
 		List<Map<String, Object>> issues = new java.util.ArrayList<>();
 		var ofs = List.of(Map.of("rcept_no", "20260323001381"));
 		Map<String, List<Map<String, String>>> dart = Map.of("CFS", List.of(), "OFS", ofs);
-		assertEquals(ofs, Statement.orSeparate(dart::get, "CFS", "fnlttSinglAcntAll 2025.12", issues));
+		assertEquals(new Statement(ofs, true), Statement.orSeparate(dart::get, "CFS", "fnlttSinglAcntAll 2025.12", issues));
 		assertEquals("SEPARATE_FALLBACK", issues.get(0).get("code"));
 		// 연결이 있으면 그대로, 원래 별도 기준이면 다시 부르지 않는다
 		var cfs = List.of(Map.of("rcept_no", "20261116001482"));
-		assertEquals(cfs, Statement.orSeparate(Map.of("CFS", cfs, "OFS", ofs)::get, "CFS", "x", issues));
-		assertEquals(List.of(), Statement.orSeparate(Map.of("OFS", List.<Map<String, String>>of())::get, "OFS", "x", issues));
+		assertEquals(new Statement(cfs, false), Statement.orSeparate(Map.of("CFS", cfs, "OFS", ofs)::get, "CFS", "x", issues));
+		assertEquals(new Statement(List.of(), true), Statement.orSeparate(Map.of("OFS", List.<Map<String, String>>of())::get, "OFS", "x", issues));
 		assertEquals(1, issues.size());
 	}
 
