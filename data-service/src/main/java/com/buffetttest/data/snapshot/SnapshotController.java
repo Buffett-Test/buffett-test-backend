@@ -29,6 +29,7 @@ import com.buffetttest.data.dart.ElementsService;
 import com.buffetttest.data.ecos.MacroService;
 import com.buffetttest.data.krx.RelativeChartService;
 import com.buffetttest.data.outlook.SectorOutlookService;
+import com.buffetttest.data.valuation.HoldingsValuation;
 import com.buffetttest.data.valuation.ValuationService;
 
 @RestController
@@ -41,16 +42,18 @@ class SnapshotController {
 	private final JsonMapper json;
 	private final ElementsService elements;
 	private final ValuationService valuation;
+	private final HoldingsValuation holdings;
 	private final MacroService macro;
 	private final SectorOutlookService outlook;
 	private final RelativeChartService sectors;
 
-	SnapshotController(JdbcClient jdbc, JsonMapper json, ElementsService elements, ValuationService valuation, MacroService macro,
-			SectorOutlookService outlook, RelativeChartService sectors) {
+	SnapshotController(JdbcClient jdbc, JsonMapper json, ElementsService elements, ValuationService valuation, HoldingsValuation holdings,
+			MacroService macro, SectorOutlookService outlook, RelativeChartService sectors) {
 		this.jdbc = jdbc;
 		this.json = json;
 		this.elements = elements;
 		this.valuation = valuation;
+		this.holdings = holdings;
 		this.macro = macro;
 		this.outlook = outlook;
 		this.sectors = sectors;
@@ -89,7 +92,7 @@ class SnapshotController {
 				}
 				String sector = sectors.sectorOf(company);
 				Map<String, Object> outlookPart = outlookBySector.computeIfAbsent(String.valueOf(sector), k -> outlookOrNull(sector, asOf));
-				Map<String, Object> body = Snapshots.assemble(e, v, Arrays.asList(macroPart, outlookPart), ReportSummarizer.EXCERPTS,
+				Map<String, Object> body = Snapshots.assemble(e, v, Arrays.asList(holdings.part(e, v), macroPart, outlookPart), ReportSummarizer.EXCERPTS,
 						OffsetDateTime.now(KST).format(SECONDS));
 				int inserted = jdbc.sql("""
 						INSERT INTO snapshot (snapshot_id, company_id, as_of, price_date, schema_version, body)

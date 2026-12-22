@@ -230,6 +230,10 @@ public class ElementsService {
 		}
 	}
 
+	private static String periodEnd(Period period) {
+		return period.year() + "-" + (period.month() == 3 ? "03-31" : period.month() == 6 ? "06-30" : period.month() == 9 ? "09-30" : "12-31");
+	}
+
 	public static Map<String, Object> source(String id, Period period, Report r) {
 		String type = switch (period.month()) {
 			case 3 -> "Q1";
@@ -237,20 +241,22 @@ public class ElementsService {
 			case 9 -> "Q3";
 			default -> "FY";
 		};
-		String end = period.year() + "-" + (period.month() == 3 ? "03-31" : period.month() == 6 ? "06-30" : period.month() == 9 ? "09-30" : "12-31");
 		LocalDate published = LocalDate.parse(r.rceptDt(), YMD);
 		// 접수일은 날짜 단위라 다음 날 00:00에는 가용했다고 본다
 		return obj("sourceId", id, "kind", "DART_REPORT", "versionId", r.rceptNo(), "reportType", type,
-				"rceptNo", r.rceptNo(), "periodEnd", end, "publishedAt", published.toString(),
+				"rceptNo", r.rceptNo(), "periodEnd", periodEnd(period), "publishedAt", published.toString(),
 				"availability", obj("availableBy", published.plusDays(1) + "T00:00:00+09:00", "method", "SOURCE_RECORD",
 						"recordRef", "records/dart/" + r.rceptNo()),
 				"url", "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=" + r.rceptNo());
 	}
 
+	/** 상장 보유 목록과 수량 기준일(보고기간 말, yyyy-MM-dd) */
+	public record Holdings(String sharesAsOf, List<Map<String, Object>> items) {}
+
 	/**
 	 * 사전 선별의 지주 판정용(결정 기록 26절): ⑮ 상장 자회사 보유 목록만 만든다. 정기보고서를 수집하지 않았거나 보유 현황 보고서가 없으면 null
 	 */
-	public List<Map<String, Object>> listedHoldings(String corp, String baseDate) {
+	public Holdings listedHoldings(String corp, String baseDate) {
 		List<Map<String, String>> saved = jdbc.sql("SELECT rcept_no, report_nm, rcept_dt FROM dart_report WHERE corp_code = ?").param(corp)
 				.query((rs, i) -> Map.of("rcept_no", rs.getString(1), "report_nm", rs.getString(2), "rcept_dt", rs.getString(3))).list();
 		Reports.Picked p = Reports.pick(Reports.periods(saved, baseDate));
@@ -259,7 +265,7 @@ public class ElementsService {
 		}
 		List<Map<String, String>> rows = Corrections.beforeDeadline(rows(periodic("otrCprInvstmntSttus", corp, p.holding())), baseDate,
 				"otrCprInvstmntSttus " + p.holding(), new ArrayList<>());
-		return listedHoldings(rows, p.holding());
+		return new Holdings(periodEnd(p.holding()), listedHoldings(rows, p.holding()));
 	}
 
 	private List<Map<String, Object>> listedHoldings(List<Map<String, String>> stakeRows, Period holding) {

@@ -47,10 +47,13 @@ public class ValuationService {
 	private final Krx krx;
 	private final LabelService labels;
 	private final ElementsService elements;
+	private final HoldingsValuation holdings;
 
-	ValuationService(JdbcClient jdbc, DartClient dart, Krx krx, LabelService labels, ElementsService elements) {
+	ValuationService(JdbcClient jdbc, DartClient dart, Krx krx, LabelService labels, ElementsService elements,
+			HoldingsValuation holdings) {
 		this.labels = labels;
 		this.elements = elements;
+		this.holdings = holdings;
 		this.jdbc = jdbc;
 		this.dart = dart;
 		this.krx = krx;
@@ -93,7 +96,8 @@ public class ValuationService {
 					type = Labels.companyType(type, segments);
 				}
 				Double stakeRatio = code != null && Industry.holdingLike(code, c.get("name"))
-						? stakeRatio(elements.listedHoldings(corp, asOf.atZoneSameInstant(KST).toLocalDate().minusDays(1).format(YMD)), priceDate, (Long) val.get("marketCap"))
+						? holdings.toMarketCap(elements.listedHoldings(corp, asOf.atZoneSameInstant(KST).toLocalDate().minusDays(1).format(YMD)),
+								trade.toString(), (Long) val.get("marketCap"))
 						: null;
 				row.put("companyType", Industry.refine(type, code, c.get("name"), stakeRatio));
 				// 거래정지 판정은 최근 5거래일만 있으면 된다. 5년 구간이 비어 priceHistory가 NOT_FOUND여도 준다(결정 기록 22절)
@@ -267,22 +271,6 @@ public class ValuationService {
 
 	static String priceAvailableBy(LocalDate trade) {
 		return trade.plusDays(1) + "T08:00:00+09:00";
-	}
-
-	/** 상장 자회사 지분 시가(보유 주식 수 × priceDate 종가) ÷ 시가총액. 보유 목록이 없으면 null */
-	private Double stakeRatio(List<Map<String, Object>> holdings, String priceDate, Long marketCap) {
-		if (holdings == null || marketCap == null || marketCap == 0) {
-			return null;
-		}
-		long value = 0;
-		for (Map<String, Object> h : holdings) {
-			Long close = jdbc.sql("SELECT close FROM krx_daily WHERE bas_dd = ? AND isu_cd = ?").params(priceDate, h.get("stockCode"))
-					.query(Long.class).optional().orElse(null);
-			if (close != null && h.get("shares") instanceof Number shares) {
-				value += shares.longValue() * close;
-			}
-		}
-		return (double) value / marketCap;
 	}
 
 	/** priceDate(거래일, tradingDay로 받아 둔 날) 종가·거래량·상장주식수와 시가총액(같은 회사 보통주·우선주 합) */

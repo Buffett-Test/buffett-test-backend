@@ -18,7 +18,7 @@ final class ListedHoldings {
 
 	/**
 	 * otrCprInvstmntSttus 중 상장사. 장부가 큰 순 10곳과 경영참여 목적은 모두.
-	 * 시가(marketValue)는 시세 수집(A02) 뒤 스냅샷에서 계산한다
+	 * 시가(marketValue)는 스냅샷을 만들 때 HoldingsValuation이 채운다
 	 */
 	static List<Map<String, Object>> items(List<Map<String, String>> rows, ListedCompanies listed) {
 		List<Map<String, String>> stakes = new ArrayList<>(rows.stream()

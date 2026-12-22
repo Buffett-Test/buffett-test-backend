@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -116,6 +117,25 @@ class SnapshotsTest {
 				ReportSummarizer.EXCERPTS, "2026-12-19T09:05:12+09:00");
 		assertFalse(((Map<?, ?>) none.get("sections")).containsKey("sectorOutlook"));
 		assertEquals(4, ((List<?>) none.get("sources")).size());
+	}
+
+	@Test
+	void 시가를_채운_보유지분_절로_바꾸고_보고서_출처는_한_번만_둔다() {
+		Map<String, Object> elements = elements();
+		Map<String, Object> sections = at(elements, "sections"), fields = at(elements, "fieldSources");
+		sections.put("listedHoldings", obj("evidenceId", "E15", "sourceIds", List.of("S2"), "presence", "PRESENT", "marketValueToMarketCap", null));
+		fields.put("/sections/listedHoldings", List.of("S2"));
+		Map<String, Object> holdings = obj(
+				"sources", List.of(dart("S2", "20260310000456", "2025-12-31"), obj("sourceId", "S3", "kind", "KRX_PRICE", "versionId", "krx-daily-20261216")),
+				"fieldSources", obj("/sections/listedHoldings/marketValueTotal", List.of("S2", "S3")),
+				"sections", obj("listedHoldings", obj("evidenceId", "E15", "sourceIds", List.of("S2", "S3"), "presence", "PRESENT", "marketValueTotal", 5L)));
+		Map<String, Object> s = Snapshots.assemble(elements, valuation(), Arrays.asList(holdings, macro("PRESENT"), null),
+				ReportSummarizer.EXCERPTS, "2026-12-19T09:05:12+09:00");
+		assertEquals(5L, (Long) at(s, "sections", "listedHoldings", "marketValueTotal"));
+		assertEquals(List.of("S2", "S4"), at(s, "sections", "listedHoldings", "sourceIds"));
+		assertEquals(List.of("S2", "S4"), at(s, "fieldSources", "/sections/listedHoldings/marketValueTotal"));
+		assertEquals(List.of("S2"), at(s, "fieldSources", "/sections/listedHoldings")); // 시가 말고는 보고서만
+		assertEquals(5, ((List<?>) s.get("sources")).size());
 	}
 
 	@Test
