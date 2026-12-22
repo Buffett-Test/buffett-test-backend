@@ -2,6 +2,7 @@ package com.buffetttest.notification;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -18,6 +19,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 
 /**
  * B08-02: the admin chat calls the admin APIs (backend #50) over HTTP, once each. A loopback stub stands in for the
@@ -123,5 +127,17 @@ class AdminApiTest {
 
 		assertInstanceOf(AdminApi.Ok.class, api.evaluate(sunday));
 		assertInstanceOf(AdminApi.NoAnswer.class, api.status(sunday));
+	}
+
+	@Test
+	@ExtendWith(OutputCaptureExtension.class)
+	void anUnansweredCallIsLoggedWithItsRequest(CapturedOutput output) {
+		String url = "http://127.0.0.1:" + server.getAddress().getPort();
+		AdminApi api = new AdminApi(url, url, Duration.ofSeconds(1), Duration.ofSeconds(1));
+		delayMillis = 2000;
+
+		assertInstanceOf(AdminApi.NoAnswer.class, api.status(LocalDate.parse("2026-12-20")));
+		assertTrue(output.getOut().contains("Admin API gave no answer"), output.getOut());
+		assertTrue(output.getOut().contains("/admin/weekly/status"), output.getOut());
 	}
 }

@@ -9,6 +9,8 @@ import java.time.LocalDate;
 import java.util.Map;
 import java.util.function.Supplier;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -25,6 +27,8 @@ import org.springframework.web.client.RestClientResponseException;
  */
 @Component
 class AdminApi {
+
+	private static final Logger log = LoggerFactory.getLogger(AdminApi.class);
 
 	/** The answer to one call. */
 	sealed interface Answer permits Ok, Failed, NotSent, NoAnswer {}
@@ -130,8 +134,14 @@ class AdminApi {
 			}
 			return new Failed(ex.getStatusCode().value(), error);
 		} catch (ResourceAccessException ex) {
-			return notSent(ex) ? new NotSent() : new NoAnswer();
+			if (notSent(ex)) {
+				log.warn("Admin API call not sent: {}", ex.getMessage());
+				return new NotSent();
+			}
+			log.warn("Admin API gave no answer: {}", ex.getMessage());
+			return new NoAnswer();
 		} catch (RestClientException ex) {
+			log.warn("Admin API gave no answer: {}", ex.getMessage());
 			return new NoAnswer();
 		}
 	}
