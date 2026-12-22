@@ -36,7 +36,7 @@
 
 ## B02-02 사전 선별과 평가 대상 등록
 
-일요일 09:00 KST 스케줄이 그 주 계획이 없으면 `GET /v1/screening-metrics?priceDate=금요일&asOf=토요일 09:00`을 조회해 선별하고(`WeeklyScreeningPlanner`), 결과를 `stageWeeklyPlan`으로 등록한 뒤 B02-01의 점유·스냅샷·Small 접수로 넘어간다. 이미 등록된 계획은 다시 선별하지 않는다. 조회·계약 위반·적격 0개면 계획 없이 기록만 남기고 외부 호출을 더 하지 않는다. `batchId`는 평가 일요일의 ISO 주(예 `2026-W51`), `priceDate`는 응답의 실제 거래일이다. 배치 승인 조건(`conditions`)은 두지 않고 빈 목록으로 등록한다(2026-12-11 결정). 계약 v2상 필수조건 없음으로 처리되며, 조건을 도입하면 설정 파일에 고정해 다음 주 배치부터 적용한다. 등록한 배치의 조건은 복구·재선정에서도 바꾸지 않는다. 선별 결과(선정·관점별 순위·표시, 공통 제외, 관점 제외 사유, 지난주 후보 제외 사유, 부족 수)는 `evaluation_weekly_plan.screening`(V3)에 함께 저장한다.
+일요일 09:00 KST 스케줄이 그 주 계획이 없으면 `GET /v1/screening-metrics?priceDate=금요일&asOf=토요일 09:00`을 조회해 선별하고(`WeeklyScreeningPlanner`), 결과를 `stageWeeklyPlan`으로 등록한 뒤 B02-01의 점유·스냅샷·Small 접수로 넘어간다. 이미 등록된 계획은 다시 선별하지 않는다. 조회·계약 위반·적격 0개면 계획 없이 기록만 남기고 외부 호출을 더 하지 않는다. `batchId`는 평가 일요일의 ISO 주(예 `2026-W51`), `priceDate`는 응답의 실제 거래일이다. 배치 승인 조건(`conditions`)은 두지 않고 빈 목록으로 등록한다(2026-12-11 결정). 계약 v2상 필수조건 없음으로 처리되며, 조건을 도입하면 설정 파일에 고정해 다음 주 배치부터 적용한다. 등록한 배치의 조건은 복구·재선정에서도 바꾸지 않는다. 선별 결과(선정·관점별 순위·표시, 공통 제외, 관점 제외 사유, 지난주 후보 제외 사유, 부족 수)와 전체 기업의 입력·점수는 `evaluation_weekly_plan.screening`(V3)에 함께 저장한다([선별 기록](#선별-기록-b09-04)).
 
 | 단계 | 규칙 (`WeeklyScreening`) |
 | --- | --- |
@@ -47,6 +47,22 @@
 | 실적 개선 | 영업이익률 변화·매출 증가율·개선 분기 수 균등. TTM 영업적자이고 흑자 분기 2개 미만이면 제외, 흑자 분기 2개 이상이면 `TURNAROUND` 표시. 사이클은 영업이익률 5년 백분위와 함께 표시. |
 | 배분 | 지난주 후보 중 공통 제외·데이터 실패가 아닌 기업을 먼저 넣는다. 남은 자리는 저평가→수익성→실적 개선 순환으로 한 곳씩 뽑아 최대한 균등하게 하고(남는 자리는 저평가부터), 이미 뽑힌 기업은 건너뛴다. 업종 상한은 §12 "업종당 상한(관점당 3개)"에 따라 **세 관점 각각** DART 중분류당 3개다. 소진된 관점의 차례는 다른 관점이 채운다. |
 | 동률·결측·부족 | 점수 동률은 기업 ID 오름차순. 백분위는 같은 값에 평균 순위를 준다. 관점의 필수 지표가 `null`이면 그 관점에서만 `MISSING:*`로 제외하고 0이나 추정값을 넣지 않는다. 적격이 30개 미만이면 전부 등록하고 부족 수와 사유를 기록한다. 적격이지만 모든 관점에서 업종 상한에 걸려 빠진 기업이 있으면 그 수도 사유에 남긴다. |
+
+### 선별 기록 (B09-04)
+
+`evaluation_weekly_plan.screening` 하나로 그 주의 선별을 복원한다. 새 테이블이나 마이그레이션은 없고, 이전 주차의 기록에는 아래 항목이 없다. 순위와 점수는 관리자용이며 Small·Large 요청, 리포트, 채널 글에 넣지 않는다.
+
+| 항목 | 내용 |
+| --- | --- |
+| `ruleVersion` | 선별 규칙 버전(`WeeklyScreening.RULE_VERSION`). 선별 결과가 달라질 수 있는 변경마다 올린다. |
+| `tieBreak` | 점수 동률 처리. `COMPANY_ID_ASC`는 기업 ID 오름차순이다. |
+| `previousCandidates.input` | 선별에 넣은 지난주 후보(입력 순서). `included`·`excluded`는 처리 결과다. |
+| `industryCapSkippedCompanies` | 관점·업종별로 상한 때문에 건너뛴 기업 ID(순위 순). `industryCapSkips`는 그 건수다. |
+| `companies[]` | 응답에 있던 모든 기업의 이름, `companyType`, `industryDivision`, `zeroVolumeDays5`, 받은 지표 전체(`metrics`, 결측은 `null`)와 관점별 기록(`perspectives`) |
+| `companies[].perspectives.*` | `eligible`, `rank`, `score`, 구성 점수 `components`, 비교군 이름과 크기 `peerGroups`. 부적격 사유는 `commonExclusions`·`perspectiveExclusions`에 있다. |
+
+- 복원은 저장된 `score`로 순위를 다시 세우는 방법이 기준이다(`ScreeningRecordTest.restoreFromScores`). 지표부터 다시 계산하면 실적 개선 점수가 JVM 실행마다 마지막 자리에서 달라질 수 있다. 세 백분위를 더하는 순서가 `Map.of`의 순회 순서를 따르기 때문이며, 동률에 가까운 기업의 순위가 바뀐다.
+- 크기: 가상 기업 350곳 기준 약 0.67MB(UTF-8 JSON)다. 소수 자릿수가 긴 난수 지표로 잰 값이다.
 
 ### 시작값과 조정 계획 (2026-12-11)
 
