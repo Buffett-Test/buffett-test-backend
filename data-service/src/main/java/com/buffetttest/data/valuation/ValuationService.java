@@ -22,6 +22,7 @@ import com.buffetttest.data.dart.CompanyReports;
 import com.buffetttest.data.dart.DartClient;
 import com.buffetttest.data.dart.ElementsService;
 import com.buffetttest.data.dart.Industry;
+import com.buffetttest.data.dart.ListedHoldingsService;
 import com.buffetttest.data.krx.Krx;
 import com.buffetttest.data.krx.PriceHistory;
 import com.buffetttest.data.label.LabelService;
@@ -47,13 +48,13 @@ public class ValuationService {
 	private final DartClient dart;
 	private final Krx krx;
 	private final LabelService labels;
-	private final ElementsService elements;
+	private final ListedHoldingsService listedHoldings;
 	private final HoldingsValuation holdings;
 
-	ValuationService(JdbcClient jdbc, DartClient dart, Krx krx, LabelService labels, ElementsService elements,
+	ValuationService(JdbcClient jdbc, DartClient dart, Krx krx, LabelService labels, ListedHoldingsService listedHoldings,
 			HoldingsValuation holdings) {
 		this.labels = labels;
-		this.elements = elements;
+		this.listedHoldings = listedHoldings;
 		this.holdings = holdings;
 		this.jdbc = jdbc;
 		this.dart = dart;
@@ -97,7 +98,7 @@ public class ValuationService {
 					type = Labels.companyType(type, segments);
 				}
 				Double stakeRatio = code != null && Industry.holdingLike(code, c.get("name"))
-						? holdings.toMarketCap(elements.listedHoldings(corp, asOf.atZoneSameInstant(KST).toLocalDate().minusDays(1).format(YMD)),
+						? holdings.toMarketCap(listedHoldings.of(corp, asOf.atZoneSameInstant(KST).toLocalDate().minusDays(1).format(YMD)),
 								trade.toString(), (Long) val.get("marketCap"))
 						: null;
 				row.put("companyType", Industry.refine(type, code, c.get("name"), stakeRatio));

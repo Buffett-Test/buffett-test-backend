@@ -27,6 +27,11 @@ public final class Reports {
 				default -> "11011";
 			};
 		}
+
+		/** 보고기간 말 (yyyy-MM-dd) */
+		String end() {
+			return year + "-" + (month == 3 ? "03-31" : month == 6 ? "06-30" : month == 9 ? "09-30" : "12-31");
+		}
 	}
 
 	public record Report(String rceptNo, String name, String rceptDt) {}

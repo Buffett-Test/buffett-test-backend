@@ -13,7 +13,7 @@ import java.util.function.Function;
 
 import org.springframework.stereotype.Component;
 
-import com.buffetttest.data.dart.ElementsService;
+import com.buffetttest.data.dart.ListedHoldingsService;
 import com.buffetttest.data.krx.Krx;
 import com.buffetttest.data.krx.PriceHistory;
 
@@ -35,7 +35,7 @@ public class HoldingsValuation {
 	}
 
 	/** 기업 유형 판정용(결정 기록 26절): 보유지분 시가 합계 ÷ 시가총액. 보유 목록이 없거나 시가를 하나도 구하지 못하면 null */
-	Double toMarketCap(ElementsService.Holdings holdings, String priceDate, Long marketCap) {
+	Double toMarketCap(ListedHoldingsService.Holdings holdings, String priceDate, Long marketCap) {
 		if (holdings == null) {
 			return null;
 		}
