@@ -2,7 +2,6 @@ package com.buffetttest.data.dart;
 
 import static com.buffetttest.data.JsonDoc.head;
 import static com.buffetttest.data.JsonDoc.obj;
-import static org.springframework.http.HttpStatus.NOT_FOUND;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -15,13 +14,11 @@ import java.util.TreeMap;
 
 import org.springframework.stereotype.Service;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.web.server.ResponseStatusException;
 
 
 import static com.buffetttest.data.dart.DartClient.rows;
 
 import tools.jackson.databind.JsonNode;
-import com.buffetttest.data.krx.Krx;
 import com.buffetttest.data.dart.Reports.Period;
 import com.buffetttest.data.dart.Reports.Report;
 
@@ -34,12 +31,12 @@ public class ElementsService {
 
 	private final JdbcClient jdbc;
 	private final DartClient dart;
-	private final Krx krx;
+	private final ListedHoldingsService holdings;
 
-	ElementsService(JdbcClient jdbc, DartClient dart, Krx krx) {
+	ElementsService(JdbcClient jdbc, DartClient dart, ListedHoldingsService holdings) {
 		this.jdbc = jdbc;
 		this.dart = dart;
-		this.krx = krx;
+		this.holdings = holdings;
 	}
 
 	public Map<String, Object> elements(String stockCode, String baseDate) {
@@ -110,7 +107,7 @@ public class ElementsService {
 		}
 
 		private List<Map<String, String>> periodicRows(String api, Period period) {
-			return use(periodic(api, corp, period), api + " " + period);
+			return use(dart.periodic(api, corp, period), api + " " + period);
 		}
 
 		private Statement statement(Period period) {
@@ -201,13 +198,13 @@ public class ElementsService {
 				return head("E15", List.of(ids.get(latest)), "NOT_FOUND");
 			}
 			List<Map<String, String>> stakeRows = periodicRows("otrCprInvstmntSttus", p.holding());
-			List<Map<String, Object>> items = ElementsService.this.listedHoldings(stakeRows, p.holding());
+			List<Map<String, Object>> items = holdings.items(stakeRows, p.holding());
 			boolean empty = stakeRows.stream().allMatch(r -> DartValues.num(r.get("trmend_blce_acntbk_amount")) == null);
-			Map<String, Object> holdings = head("E15", List.of(ids.get(p.holding())), empty ? "NOT_FOUND" : items.isEmpty() ? "NONE" : "PRESENT");
-			holdings.put("items", items);
-			holdings.put("marketValueToMarketCap", null);
+			Map<String, Object> section = head("E15", List.of(ids.get(p.holding())), empty ? "NOT_FOUND" : items.isEmpty() ? "NONE" : "PRESENT");
+			section.put("items", items);
+			section.put("marketValueToMarketCap", null);
 			fieldSources.put("/sections/listedHoldings", List.of(ids.get(p.holding())));
-			return holdings;
+			return section;
 		}
 
 		/** ②④⑤⑥⑦⑧⑩⑪⑬⑭ 원문 발췌와 ③⑨⑫ 원문 보충. ReportSummarizer가 이걸로 요약·값을 만든다 */
@@ -230,10 +227,6 @@ public class ElementsService {
 		}
 	}
 
-	private static String periodEnd(Period period) {
-		return period.year() + "-" + (period.month() == 3 ? "03-31" : period.month() == 6 ? "06-30" : period.month() == 9 ? "09-30" : "12-31");
-	}
-
 	public static Map<String, Object> source(String id, Period period, Report r) {
 		String type = switch (period.month()) {
 			case 3 -> "Q1";
@@ -244,67 +237,9 @@ public class ElementsService {
 		LocalDate published = LocalDate.parse(r.rceptDt(), YMD);
 		// 접수일은 날짜 단위라 다음 날 00:00에는 가용했다고 본다
 		return obj("sourceId", id, "kind", "DART_REPORT", "versionId", r.rceptNo(), "reportType", type,
-				"rceptNo", r.rceptNo(), "periodEnd", periodEnd(period), "publishedAt", published.toString(),
+				"rceptNo", r.rceptNo(), "periodEnd", period.end(), "publishedAt", published.toString(),
 				"availability", obj("availableBy", published.plusDays(1) + "T00:00:00+09:00", "method", "SOURCE_RECORD",
 						"recordRef", "records/dart/" + r.rceptNo()),
 				"url", "https://dart.fss.or.kr/dsaf001/main.do?rcpNo=" + r.rceptNo());
-	}
-
-	/** 상장 보유 목록과 수량 기준일(보고기간 말, yyyy-MM-dd) */
-	public record Holdings(String sharesAsOf, List<Map<String, Object>> items) {}
-
-	/**
-	 * 사전 선별의 지주 판정용(결정 기록 26절): ⑮ 상장 자회사 보유 목록만 만든다. 정기보고서를 수집하지 않았거나 보유 현황 보고서가 없으면 null
-	 */
-	public Holdings listedHoldings(String corp, String baseDate) {
-		List<Map<String, String>> saved = jdbc.sql("SELECT rcept_no, report_nm, rcept_dt FROM dart_report WHERE corp_code = ?").param(corp)
-				.query((rs, i) -> Map.of("rcept_no", rs.getString(1), "report_nm", rs.getString(2), "rcept_dt", rs.getString(3))).list();
-		Reports.Picked p = Reports.pick(Reports.periods(saved, baseDate));
-		if (p == null || p.holding() == null) {
-			return null;
-		}
-		List<Map<String, String>> rows = Corrections.beforeDeadline(rows(periodic("otrCprInvstmntSttus", corp, p.holding())), baseDate,
-				"otrCprInvstmntSttus " + p.holding(), new ArrayList<>());
-		return new Holdings(periodEnd(p.holding()), listedHoldings(rows, p.holding()));
-	}
-
-	private List<Map<String, Object>> listedHoldings(List<Map<String, String>> stakeRows, Period holding) {
-		String holdingEnd = holding.year() + (holding.month() == 6 ? "0630" : "1231");
-		ensurePrices(holdingEnd);
-		return ListedHoldings.items(stakeRows, listedCompanies(holdingEnd));
-	}
-
-	/** 기준일 이전 KRX 상장주식수가 없으면 가까운 거래일을 받아 둔다 (최대 열흘 전까지) */
-	private void ensurePrices(String date) {
-		Integer stored = jdbc.sql("SELECT count(*) FROM krx_daily WHERE bas_dd <= ? AND bas_dd > ?")
-				.params(date, LocalDate.parse(date, YMD).minusDays(10).format(YMD)).query(Integer.class).single();
-		if (stored > 0) {
-			return;
-		}
-		for (LocalDate d = LocalDate.parse(date, YMD); d.isAfter(LocalDate.parse(date, YMD).minusDays(10)); d = d.minusDays(1)) {
-			try {
-				for (String market : Krx.PATHS.keySet()) {
-					krx.day(market, d.format(YMD));
-				}
-				return;
-			} catch (ResponseStatusException holiday) {
-				// 휴장일
-			}
-		}
-	}
-
-	/** 정규화한 법인명 → 종목코드·상장주식수 */
-	private ListedCompanies listedCompanies(String date) {
-		return ListedCompanies.of(jdbc.sql("""
-				SELECT c.stock_code, c.corp_name, k.list_shrs, k.bas_dd
-				FROM dart_corp c LEFT JOIN LATERAL (SELECT list_shrs, bas_dd FROM krx_daily k
-				    WHERE k.isu_cd = c.stock_code AND k.bas_dd <= ? ORDER BY bas_dd DESC LIMIT 1) k ON true""").param(date)
-				.query((rs, i) -> new ListedCompanies.Corp(rs.getString(2),
-						new ListedCompanies.Listed(rs.getString(1), rs.getObject(3) == null ? null : rs.getLong(3)), rs.getString(4)))
-				.list());
-	}
-
-	private JsonNode periodic(String api, String corp, Period p) {
-		return dart.get(api, Map.of("corp_code", corp, "bsns_year", "" + p.year(), "reprt_code", p.reprtCode()), true);
 	}
 }

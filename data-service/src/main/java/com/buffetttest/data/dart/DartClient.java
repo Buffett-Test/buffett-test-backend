@@ -59,6 +59,11 @@ public class DartClient {
 		return node;
 	}
 
+	/** 정기보고서의 한 항목. 받은 응답은 저장해 두고 다시 쓴다 */
+	JsonNode periodic(String api, String corp, Reports.Period p) {
+		return get(api, Map.of("corp_code", corp, "bsns_year", "" + p.year(), "reprt_code", p.reprtCode()), true);
+	}
+
 	/** 정기보고서 원문 ZIP */
 	byte[] document(String rceptNo) {
 		var hit = jdbc.sql("SELECT zip FROM dart_document WHERE rcept_no = ?").param(rceptNo).query(byte[].class).optional();
