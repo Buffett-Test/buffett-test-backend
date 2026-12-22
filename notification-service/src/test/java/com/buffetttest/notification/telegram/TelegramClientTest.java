@@ -81,6 +81,20 @@ class TelegramClientTest {
 		assertEquals("본문 https://example.invalid/r/x", sent.get("text"));
 		assertEquals(Map.of("is_disabled", true), sent.get("link_preview_options"));
 		assertNull(sent.get("parse_mode"));
+		assertNull(sent.get("disable_notification"));
+	}
+
+	@Test
+	void aSilentPostDiffersOnlyInTheNotificationSound() {
+		status = 200;
+		answer = """
+				{"ok":true,"result":{"message_id":43}}""";
+
+		assertEquals(new TelegramClient.Posted(43), client().sendSilently("-100123", "본문"));
+
+		Map<String, Object> sent = Examples.JSON.readValue(body.get(), new TypeReference<>() {});
+		assertEquals(Map.of("chat_id", "-100123", "text", "본문", "link_preview_options", Map.of("is_disabled", true),
+				"disable_notification", true), sent);
 	}
 
 	@Test

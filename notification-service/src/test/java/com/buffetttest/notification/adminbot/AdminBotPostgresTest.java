@@ -83,8 +83,8 @@ class AdminBotPostgresTest {
 	}
 
 	@Test
-	void migrationsV1ToV4ApplyInOrder() {
-		assertEquals(List.of("1", "2", "3", "4"), jdbc.sql(
+	void migrationsV1ToV5ApplyInOrder() {
+		assertEquals(List.of("1", "2", "3", "4", "5"), jdbc.sql(
 				"SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank")
 				.query(String.class).list());
 	}

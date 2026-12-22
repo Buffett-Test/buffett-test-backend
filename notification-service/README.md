@@ -32,6 +32,16 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 - `FAILED`·`UNKNOWN`은 같은 요청이 다시 와도 게시하지 않는다. 재게시 경로는 B07에서 정한다.
 - **기록(V1 `publication`)**: `selection_id` 기본키. 요청·메시지·접수 시각은 다시 쓸 수 없고, `POSTED`·`FAILED`·`UNKNOWN`이 된 행은 바뀌지 않는다. 삭제·`TRUNCATE` 불가.
 
+## 오늘의 명언
+
+평일 08:55(KST)에 채널로 명언을 하나 보낸다(결정 기록 57절). 알림음과 고정 고지 문구가 없고, 게시 기록(`publication`)에 남기지 않는다.
+
+- **목록(V5 `daily_quote`)**: 유명한 명언 100개의 인물·출처·위치·링크와, 뜻을 풀어 쓴 문장(`gist`)이다. 출처를 확인한 행(`source_checked`, 지금 90개)만 보낸다.
+- **형식**: 기본은 `gist`를 따옴표 없이 "풀어 씀"이라고 밝히고 원문 링크와 함께 보낸다. `text`(원문을 번역한 문장)를 채운 행은 "오늘의 명언"으로 따옴표를 붙여 보낸다. 풀어 쓴 문장을 `text`에 넣지 않는다.
+- **인용으로 바꾸기**: `url`에서 `search_phrase`를 찾아 원문을 확인하고 `UPDATE notification.daily_quote SET text = '번역문' WHERE id = 1;`처럼 넣는다. 재배포는 필요 없다. 특정 종목을 언급하거나 매수·매도를 부추기는 문장은 넣지 않는다.
+- **순서**: 평일 수로 계산해 한 바퀴에 모두 한 번씩 나온다. 바퀴마다 순서를 다시 섞되, 같은 명언은 목록 절반만큼의 평일이 지나야 다시 나온다. 목록을 고치면 순서도 바뀐다.
+- **실패**: 다시 보내지 않고 로그만 남긴다. 08:55에 서비스가 꺼져 있던 날도 건너뛴다. 봇 토큰이나 채널이 비어 있으면 보내지 않는다.
+
 ## 관리자 알림
 
 별도 관리자 채팅(`TELEGRAM_ADMIN_CHAT_ID`, 같은 봇)으로 보낸다. 평가 서비스가 요청한 `PUBLICATION_HELD`·`PUBLISHED_PARTIAL`(일부 기업의 평가가 빠진 채 게시, 평가한 기업 수 포함)·`DELIVERY_FAILED`·`EVALUATION_FAILED`·`EVALUATION_FINISHED`·`RECOVERY_FINISHED`와 이 서비스가 직접 올리는 `PUBLISHED`·`TELEGRAM_FAILED`·`TELEGRAM_UNKNOWN`이다. 배치·선정 ID·사유·설명·시각(KST)과 고지 전문만 담고 리포트 링크는 넣지 않는다. 관리자가 할 일이 있으면 끝에 `안내` 줄로 명령을 붙인다. 한 번 보내고 결과는 로그에만 남긴다(봇 토큰은 로그에 남기지 않는다). 관리자 채팅이 비어 있으면 보내지 않고 경고 로그만 남긴다.
@@ -89,13 +99,14 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 | `notification.publication` | 채널 게시·재게시 API와 기록 |
 | `notification.alert` | 관리자 알림 API(`/v1/admin-alerts`)와 발송 |
 | `notification.adminbot` | 관리자 채팅 명령(`AdminBot` 명령 해석·확인 절차, `AdminReplies` 답장 문구) |
+| `notification.quote` | 오늘의 명언 발송과 후보 목록 |
 | `notification.telegram` | 텔레그램 Bot API |
 
-의존은 `publication → alert → telegram`, `adminbot → telegram`, 모두 → `notification` 한 방향이다.
+의존은 `publication → alert → telegram`, `adminbot → telegram`, `quote → telegram`, 모두 → `notification` 한 방향이다.
 
 ## 검증 진입점
 
-Backend 루트에서 `.\gradlew.bat :notification-service:test :notification-service:bootJar`를 사용한다. 텔레그램은 테스트 대역(루프백 HTTP 서버, Mockito)이며 실제 채널로 보내지 않는다. DB 테스트(`PublicationServicePostgresTest`)는 평가 서비스와 같은 격리 DB `buffett_b02_test`와 `B02_TEST_JDBC_*`를 쓴다(준비 방법은 `evaluation-service/README.md`의 "PostgreSQL 이력 테스트 준비"). 환경 변수가 없으면 건너뛴다. `build/test-results/test/TEST-com.buffetttest.notification.publication.PublicationServicePostgresTest.xml`의 `tests="17" skipped="0" failures="0"`로 실행 여부를 확인한다.
+Backend 루트에서 `.\gradlew.bat :notification-service:test :notification-service:bootJar`를 사용한다. 텔레그램은 테스트 대역(루프백 HTTP 서버, Mockito)이며 실제 채널로 보내지 않는다. DB 테스트(`*PostgresTest`)는 평가 서비스와 같은 격리 DB `buffett_b02_test`와 `B02_TEST_JDBC_*`를 쓴다(준비 방법은 `evaluation-service/README.md`의 "PostgreSQL 이력 테스트 준비"). 환경 변수가 없으면 건너뛴다. `build/test-results/test/TEST-com.buffetttest.notification.publication.PublicationServicePostgresTest.xml`의 `tests="17" skipped="0" failures="0"`로 실행 여부를 확인한다.
 
 ### 검증 (2026-12-13, 기준 ed5f78d + 작업 트리)
 

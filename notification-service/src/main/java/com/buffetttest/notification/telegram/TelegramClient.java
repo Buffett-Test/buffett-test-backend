@@ -71,11 +71,19 @@ public class TelegramClient {
 	}
 
 	public Result send(String chatId, String text) {
+		return sendMessage(Map.of("chat_id", chatId, "text", text, "link_preview_options", Map.of("is_disabled", true)));
+	}
+
+	/** As {@link #send}, but the message arrives without a notification sound. */
+	public Result sendSilently(String chatId, String text) {
+		return sendMessage(Map.of("chat_id", chatId, "text", text, "link_preview_options", Map.of("is_disabled", true),
+				"disable_notification", true));
+	}
+
+	private Result sendMessage(Map<String, Object> body) {
 		if (!configured()) {
 			throw new IllegalStateException("Telegram bot token is not configured");
 		}
-		Map<String, Object> body = Map.of("chat_id", chatId, "text", text,
-				"link_preview_options", Map.of("is_disabled", true));
 		HttpRequest request = HttpRequest.newBuilder(URI.create(apiUrl + "/bot" + token + "/sendMessage"))
 				.timeout(timeout).header("Content-Type", "application/json")
 				.POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body), StandardCharsets.UTF_8)).build();
