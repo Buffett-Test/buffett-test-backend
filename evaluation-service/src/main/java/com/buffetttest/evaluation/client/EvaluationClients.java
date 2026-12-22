@@ -98,9 +98,10 @@ public class EvaluationClients {
 		}
 	}
 
+	/** {@code companyType}: the type the screening used, null when unknown. */
 	public String submitSmall(EvaluationBatch batch, String companyId, String evaluationId, String snapshotId,
-			Map<String, Object> snapshot) {
-		return submit("/v1/small-evaluations", batch.smallRequest(companyId, evaluationId, snapshotId, snapshot));
+			Map<String, Object> snapshot, String companyType) {
+		return submit("/v1/small-evaluations", batch.smallRequest(companyId, evaluationId, snapshotId, snapshot, companyType));
 	}
 
 	public String submitSelection(EvaluationBatch batch, String selectionId, List<EvaluationBatch.SelectionEntry> entries) {

@@ -144,6 +144,15 @@ public class EvaluationBatchStore {
 		return smallTarget(batchId, companyId);
 	}
 
+	/** The company type the batch's screening used. Empty when it had none or the record is older than B09-04. */
+	public Optional<String> companyType(String batchId, String companyId) {
+		return jdbc.sql("""
+				SELECT row->>'companyType'
+				FROM evaluation_weekly_plan, jsonb_array_elements(COALESCE(screening->'companies', '[]'::jsonb)) row
+				WHERE batch_id = :batch AND row->>'companyId' = :company AND row->>'companyType' IS NOT NULL
+				""").param("batch", batchId).param("company", companyId).query(String.class).optional();
+	}
+
 	public SmallTarget smallTarget(String batchId, String companyId) {
 		return jdbc.sql("""
 				SELECT target.snapshot_id, target.evaluation_id, attempt.job_id

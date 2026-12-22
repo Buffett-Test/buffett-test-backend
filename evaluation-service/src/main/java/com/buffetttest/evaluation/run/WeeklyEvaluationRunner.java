@@ -486,7 +486,9 @@ public class WeeklyEvaluationRunner {
 		if (target.jobId() != null) {
 			return target.jobId();
 		}
-		String jobId = clients.submitSmall(batch, companyId, target.evaluationId(), target.snapshotId(), snapshot);
+		// Read from the screening record each time, so a re-evaluation sends what the first submission did.
+		String companyType = store.companyType(batch.batchId(), companyId).orElse(null);
+		String jobId = clients.submitSmall(batch, companyId, target.evaluationId(), target.snapshotId(), snapshot, companyType);
 		store.saveSmallJob(target.evaluationId(), jobId);
 		return jobId;
 	}

@@ -99,7 +99,7 @@ class WeeklyEvaluationHistoryTest {
 	void recoveryRecordsTheFailedAttemptThenUsesANewIdOnThePinnedSnapshot() {
 		when(store.smallTarget("2026-W49", SAMSUNG)).thenReturn(new SmallTarget(SNAPSHOT_ID, "EV-old", "JOB-old"));
 		when(clients.getJob("JOB-old")).thenReturn(ProcessorJob.of(FAILED));
-		when(clients.submitSmall(eq(BATCH), eq(SAMSUNG), anyString(), eq(SNAPSHOT_ID), anyMap())).thenReturn("JOB-new");
+		when(clients.submitSmall(eq(BATCH), eq(SAMSUNG), anyString(), eq(SNAPSHOT_ID), anyMap(), any())).thenReturn("JOB-new");
 
 		assertEquals("JOB-new", runner.recoverSmall(BATCH, SAMSUNG, "EV-old"));
 
@@ -108,7 +108,7 @@ class WeeklyEvaluationHistoryTest {
 		calls.verify(clients).getJob("JOB-old");
 		calls.verify(store).recordSmallResult(eq("EV-old"), any(TerminalResult.class), eq(null));
 		calls.verify(store).replaceSmallEvaluation(eq("2026-W49"), eq(SAMSUNG), eq("EV-old"), newId.capture());
-		calls.verify(clients).submitSmall(eq(BATCH), eq(SAMSUNG), eq(newId.getValue()), eq(SNAPSHOT_ID), anyMap());
+		calls.verify(clients).submitSmall(eq(BATCH), eq(SAMSUNG), eq(newId.getValue()), eq(SNAPSHOT_ID), anyMap(), any());
 		assertNotEquals("EV-old", newId.getValue());
 	}
 

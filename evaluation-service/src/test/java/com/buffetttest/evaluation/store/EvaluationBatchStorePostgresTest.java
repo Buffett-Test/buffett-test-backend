@@ -83,6 +83,32 @@ class EvaluationBatchStorePostgresTest {
 	}
 
 	@Test
+	void theCompanyTypeComesFromTheScreeningRecordAndIsEmptyWhereItIsUnknown() {
+		WeeklyEvaluationWindow window = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-20"));
+		WeeklyEvaluationPlan plan = new WeeklyEvaluationPlan(BATCH, window, LocalDate.parse("2026-12-18"), List.of("A", "B"));
+		assertTrue(store.companyType(BATCH.batchId(), "A").isEmpty(), "no plan yet");
+		Map<String, Object> untyped = new java.util.HashMap<>(Map.of("companyId", "B"));
+		untyped.put("companyType", null);
+
+		transaction.executeWithoutResult(status -> store.stageWeeklyPlan(plan, Map.of("companies",
+				List.of(Map.of("companyId", "A", "companyType", "HOLDING"), untyped))));
+
+		assertEquals("HOLDING", store.companyType(BATCH.batchId(), "A").orElseThrow());
+		assertTrue(store.companyType(BATCH.batchId(), "B").isEmpty(), "the screening had no type");
+		assertTrue(store.companyType(BATCH.batchId(), "C").isEmpty(), "not screened");
+	}
+
+	@Test
+	void aRecordFromBeforeCompanyTypesWereStoredGivesNone() {
+		WeeklyEvaluationWindow window = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-20"));
+		WeeklyEvaluationPlan plan = new WeeklyEvaluationPlan(BATCH, window, LocalDate.parse("2026-12-18"), List.of("A"));
+
+		transaction.executeWithoutResult(status -> store.stageWeeklyPlan(plan, Map.of("target", 30)));
+
+		assertTrue(store.companyType(BATCH.batchId(), "A").isEmpty());
+	}
+
+	@Test
 	void anOperatorClaimsTheWeekBeforeSundayOnceAndTheScheduleFindsNothingLeft() {
 		WeeklyEvaluationWindow window = new WeeklyEvaluationWindow(LocalDate.parse("2026-12-20"));
 		WeeklyEvaluationPlan plan = new WeeklyEvaluationPlan(BATCH, window, LocalDate.parse("2026-12-18"), List.of("A", "B"));
