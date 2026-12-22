@@ -28,7 +28,7 @@ final class WeeklyScreening {
 	 * Stored with every weekly plan. Raise it whenever a change here, in CompanyType or in Company could select
 	 * differently, and add what changed to README "선별 규칙 버전".
 	 */
-	static final String RULE_VERSION = "3";
+	static final String RULE_VERSION = "4";
 	/** {@link #rank}: equal scores by companyId ascending. */
 	static final String TIE_BREAK = "COMPANY_ID_ASC";
 	static final int TARGET = 30;
@@ -602,12 +602,16 @@ final class WeeklyScreening {
 		}
 	}
 
-	/** Higher score first; equal scores by companyId ascending (B02 user decision). */
+	/**
+	 * Higher score first; equal scores by companyId ascending (B02 user decision). Rounded first: the same average can
+	 * differ in the last digit by what it was added up from, and the tie break would not apply.
+	 */
 	private static List<Ranked> rank(List<Company> eligible, Function<Company, Double> score,
 			Function<Company, Map<String, PeerGroup>> peerGroups, Function<Company, Map<String, Double>> components,
 			Function<Company, List<String>> flags) {
 		return eligible.stream()
-				.map(c -> new Ranked(c.companyId(), score.apply(c), peerGroups.apply(c), components.apply(c),
+				.map(c -> new Ranked(c.companyId(), Math.rint(score.apply(c) * 1e12) / 1e12, peerGroups.apply(c),
+						components.apply(c),
 						c.industryDivision() == null ? "UNKNOWN" : c.industryDivision(), List.copyOf(flags.apply(c))))
 				.sorted(Comparator.comparingDouble(Ranked::score).reversed().thenComparing(Ranked::companyId))
 				.toList();
