@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import com.buffetttest.notification.RequestRejected;
 import com.buffetttest.notification.alert.AdminAlerts;
 import com.buffetttest.notification.telegram.TelegramClient;
+import com.buffetttest.notification.telegram.TelegramFailure;
 
 /**
  * Admin resend of a channel post (backend #50). The latest state decides: FAILED is sent again, UNKNOWN only when the
@@ -54,16 +55,16 @@ class PublicationResends {
 		// A SENDING resend left by a previous process must be settled first, or it would block this one for good.
 		publications.recoverInterrupted();
 		var original = store.find(selectionId).orElseThrow(RequestRejected::notFound);
-		String status = store.latestResend(selectionId).map(PublicationStore.Resend::status).orElse(original.status());
-		switch (status) {
-			case "POSTED" -> throw RequestRejected.alreadyPosted();
-			case "UNKNOWN" -> {
+		PostState state = store.latestResend(selectionId).map(PublicationStore.Resend::status).orElse(original.status());
+		switch (state) {
+			case POSTED -> throw RequestRejected.alreadyPosted();
+			case UNKNOWN -> {
 				if (!confirmedNotPosted) {
 					throw RequestRejected.confirmationRequired();
 				}
 			}
-			case "FAILED" -> { }
-			default -> throw RequestRejected.inProgress();
+			case FAILED -> { }
+			case ACCEPTED, SENDING -> throw RequestRejected.inProgress();
 		}
 		if (!telegram.configured() || chatId.isEmpty()) {
 			throw RequestRejected.telegramNotConfigured();
@@ -78,23 +79,23 @@ class PublicationResends {
 		}
 		Result answer = switch (result) {
 			case TelegramClient.Posted posted -> {
-				store.finishResend(selectionId, resendNo, "POSTED", posted.messageId(), null, now());
+				store.resendPosted(selectionId, resendNo, posted.messageId(), now());
 				publications.announcePosted(selectionId, resendNo);
-				yield new Result(selectionId, resendNo, "POSTED", null);
+				yield new Result(selectionId, resendNo, PostState.POSTED.name(), null);
 			}
-			case TelegramClient.Rejected rejected -> end(selectionId, resendNo, "FAILED", "TELEGRAM_REJECTED");
+			case TelegramClient.Rejected rejected -> end(selectionId, resendNo, TelegramFailure.REJECTED);
 			// No automatic retry here: the admin can resend again.
-			case TelegramClient.Retry retry -> end(selectionId, resendNo, "FAILED", "TELEGRAM_UNAVAILABLE");
-			case TelegramClient.Lost lost -> end(selectionId, resendNo, "UNKNOWN", "TELEGRAM_RESPONSE_LOST");
+			case TelegramClient.Retry retry -> end(selectionId, resendNo, TelegramFailure.UNAVAILABLE);
+			case TelegramClient.Lost lost -> end(selectionId, resendNo, TelegramFailure.RESPONSE_LOST);
 		};
 		log.info("Publication {} resend {}: {}", selectionId, resendNo, answer.status());
 		return answer;
 	}
 
-	private Result end(String selectionId, int resendNo, String status, String errorCode) {
-		store.finishResend(selectionId, resendNo, status, null, errorCode, now());
-		alerts.publicationEnded(selectionId, status, errorCode);
-		return new Result(selectionId, resendNo, status, errorCode);
+	private Result end(String selectionId, int resendNo, TelegramFailure failure) {
+		store.resendEnded(selectionId, resendNo, failure, now());
+		alerts.publicationEnded(selectionId, failure);
+		return new Result(selectionId, resendNo, PostState.of(failure).name(), failure.code());
 	}
 
 	private OffsetDateTime now() {

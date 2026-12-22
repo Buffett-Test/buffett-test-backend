@@ -9,6 +9,7 @@ import java.util.Optional;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
+import com.buffetttest.notification.telegram.TelegramFailure;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Publication records (V1): one per selectionId, frozen once POSTED, FAILED or UNKNOWN, never deleted. */
@@ -23,8 +24,8 @@ class PublicationStore {
 		this.json = json;
 	}
 
-	record Row(String selectionId, String message, String status, int attempts, OffsetDateTime firstAttemptAt,
-			OffsetDateTime postedAt, String errorCode) {}
+	record Row(String selectionId, String message, PostState status, int attempts, OffsetDateTime firstAttemptAt,
+			OffsetDateTime postedAt, TelegramFailure failure) {}
 
 	/** Inserts the request unless the selection exists; true when the stored request has the same JSON value. */
 	boolean insertOrMatch(Publication publication, Map<?, ?> request, String message, OffsetDateTime acceptedAt) {
@@ -81,13 +82,13 @@ class PublicationStore {
 				""").param("selection", selectionId).param("at", at).param("messageId", messageId).update());
 	}
 
-	/** {@code TELEGRAM_REJECTED} (4xx) or {@code TELEGRAM_UNAVAILABLE} (retries used up): certainly not posted. */
-	void failed(String selectionId, String errorCode, OffsetDateTime at) {
-		finish(selectionId, "FAILED", errorCode, at);
-	}
-
-	void unknown(String selectionId, OffsetDateTime at) {
-		finish(selectionId, "UNKNOWN", "TELEGRAM_RESPONSE_LOST", at);
+	/** FAILED when it is certainly not on the channel, UNKNOWN when it may be. */
+	void ended(String selectionId, TelegramFailure failure, OffsetDateTime at) {
+		requireOne(selectionId, jdbc.sql("""
+				UPDATE publication SET status = :status, error_code = :error, finished_at = :at
+				WHERE selection_id = :selection AND status = 'ACCEPTED'
+				""").param("selection", selectionId).param("status", PostState.of(failure).name())
+				.param("error", failure.code()).param("at", at).update());
 	}
 
 	/** Telegram certainly did not post: the start is cleared and the next call waits until {@code nextAt}. */
@@ -107,24 +108,17 @@ class PublicationStore {
 				""").param("at", at).query(String.class).list();
 	}
 
-	private void finish(String selectionId, String status, String errorCode, OffsetDateTime at) {
-		requireOne(selectionId, jdbc.sql("""
-				UPDATE publication SET status = :status, error_code = :error, finished_at = :at
-				WHERE selection_id = :selection AND status = 'ACCEPTED'
-				""").param("selection", selectionId).param("status", status).param("error", errorCode).param("at", at)
-				.update());
-	}
-
 	/** The latest admin resend of a selection (V2) and how many there were. */
-	record Resend(int resendNo, String status, OffsetDateTime postedAt, String errorCode, int count) {}
+	record Resend(int resendNo, PostState status, OffsetDateTime postedAt, TelegramFailure failure, int count) {}
 
 	Optional<Resend> latestResend(String selectionId) {
 		return jdbc.sql("""
 				SELECT resend_no, status, posted_at, error_code, count(*) OVER () AS count FROM publication_resend
 				WHERE selection_id = :selection ORDER BY resend_no DESC LIMIT 1
 				""").param("selection", selectionId)
-				.query((rs, row) -> new Resend(rs.getInt("resend_no"), rs.getString("status"),
-						rs.getObject("posted_at", OffsetDateTime.class), rs.getString("error_code"), rs.getInt("count")))
+				.query((rs, row) -> new Resend(rs.getInt("resend_no"), PostState.valueOf(rs.getString("status")),
+						rs.getObject("posted_at", OffsetDateTime.class), TelegramFailure.ofCode(rs.getString("error_code")),
+						rs.getInt("count")))
 				.optional();
 	}
 
@@ -146,14 +140,22 @@ class PublicationStore {
 		}
 	}
 
-	/** Judges a SENDING resend once: POSTED with its message, or FAILED/UNKNOWN with the error code. */
-	void finishResend(String selectionId, int resendNo, String status, Long messageId, String errorCode,
+	void resendPosted(String selectionId, int resendNo, long messageId, OffsetDateTime at) {
+		finishResend(selectionId, resendNo, PostState.POSTED, messageId, null, at);
+	}
+
+	void resendEnded(String selectionId, int resendNo, TelegramFailure failure, OffsetDateTime at) {
+		finishResend(selectionId, resendNo, PostState.of(failure), null, failure.code(), at);
+	}
+
+	/** Judges a SENDING resend once. */
+	private void finishResend(String selectionId, int resendNo, PostState status, Long messageId, String errorCode,
 			OffsetDateTime at) {
 		requireOne(selectionId, jdbc.sql("""
 				UPDATE publication_resend SET status = :status, error_code = :error, message_id = :messageId,
 				       posted_at = CASE WHEN :status = 'POSTED' THEN CAST(:at AS timestamptz) END, finished_at = :at
 				WHERE selection_id = :selection AND resend_no = :no AND status = 'SENDING'
-				""").param("selection", selectionId).param("no", resendNo).param("status", status)
+				""").param("selection", selectionId).param("no", resendNo).param("status", status.name())
 				.param("error", errorCode, java.sql.Types.VARCHAR).param("messageId", messageId, java.sql.Types.BIGINT)
 				.param("at", at).update());
 	}
@@ -177,8 +179,8 @@ class PublicationStore {
 			SELECT selection_id, message, status, attempts, first_attempt_at, posted_at, error_code FROM publication""";
 
 	private Row row(ResultSet rs, int row) throws SQLException {
-		return new Row(rs.getString("selection_id"), rs.getString("message"), rs.getString("status"),
+		return new Row(rs.getString("selection_id"), rs.getString("message"), PostState.valueOf(rs.getString("status")),
 				rs.getInt("attempts"), rs.getObject("first_attempt_at", OffsetDateTime.class),
-				rs.getObject("posted_at", OffsetDateTime.class), rs.getString("error_code"));
+				rs.getObject("posted_at", OffsetDateTime.class), TelegramFailure.ofCode(rs.getString("error_code")));
 	}
 }

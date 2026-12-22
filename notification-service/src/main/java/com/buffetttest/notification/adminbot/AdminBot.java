@@ -10,7 +10,6 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.temporal.TemporalAdjusters;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -133,7 +132,6 @@ class AdminBot implements AdminCommands {
 
 	// --- /recover ---
 
-	@SuppressWarnings("unchecked")
 	private String recover(String date, long fromId) {
 		Week week = week(date);
 		if (week.error() != null) {
@@ -142,14 +140,14 @@ class AdminBot implements AdminCommands {
 		if (!(week.answer() instanceof AdminApi.Ok ok)) {
 			return AdminReplies.failure(week.answer(), "상태를 읽지 못해 재평가를 요청하지 않았습니다");
 		}
-		Map<String, Object> body = ok.body();
-		if (body.get("publication") != null) {
-			return body.get("batchId") + "은(는) 이미 게시가 결정된 주라 재평가할 수 없습니다.";
+		WeekStatus status = WeekStatus.of(ok.body());
+		if (status.decided()) {
+			return status.batchId() + "은(는) 이미 게시가 결정된 주라 재평가할 수 없습니다.";
 		}
-		Map<String, Object> small = body.get("small") instanceof Map<?, ?> map ? (Map<String, Object>) map : Map.of();
+		Map<?, ?> small = ok.body().get("small") instanceof Map<?, ?> map ? map : Map.of();
 		String code = issue(new AdminConfirmations.Pending(AdminConfirmations.Command.RECOVER, week.sunday().toString(),
 				null, false), fromId);
-		return "[재평가 확인] " + body.get("batchId") + " (일요일 " + week.sunday() + ")\n"
+		return "[재평가 확인] " + status.batchId() + " (일요일 " + week.sunday() + ")\n"
 				+ "실패 " + small.get("failed") + " · 미접수 " + small.get("notSubmitted") + " · 대기 " + small.get("pending")
 				+ "인 기업을 다시 평가하고, 같은 배치에서 새 선정 ID로 다시 선정합니다. 이전 시도는 남습니다.\n"
 				+ confirmLine(code);
@@ -171,8 +169,8 @@ class AdminBot implements AdminCommands {
 			return "날짜는 2026-12-27처럼 일요일로 씁니다.";
 		}
 		AdminApi.Answer answer = api.status(sunday);
-		if (answer instanceof AdminApi.Ok ok && ok.body().get("claimedAt") != null) {
-			return ok.body().get("batchId") + "(일요일 " + sunday + ")은(는) 이미 평가를 실행한 주입니다. "
+		if (answer instanceof AdminApi.Ok ok && WeekStatus.of(ok.body()).claimed()) {
+			return WeekStatus.of(ok.body()).batchId() + "(일요일 " + sunday + ")은(는) 이미 평가를 실행한 주입니다. "
 					+ "실패분은 게시 결정 전에 /recover " + sunday + " 로 다시 돌립니다.";
 		}
 		if (!(answer instanceof AdminApi.Ok)
@@ -193,7 +191,6 @@ class AdminBot implements AdminCommands {
 	 * current selection, still running or already decided gets no code; one that cannot be published says it will be
 	 * held for good.
 	 */
-	@SuppressWarnings("unchecked")
 	private String publish(String date, long fromId) {
 		LocalDate sunday = comingSunday(date);
 		if (sunday == null) {
@@ -203,32 +200,27 @@ class AdminBot implements AdminCommands {
 		if (!(answer instanceof AdminApi.Ok ok)) {
 			return AdminReplies.failure(answer, "상태를 읽지 못해 게시를 요청하지 않았습니다");
 		}
-		Map<String, Object> body = ok.body();
-		Object batchId = body.get("batchId");
-		if (body.get("publication") instanceof Map<?, ?> publication) {
-			return batchId + "은(는) 이미 게시가 결정됐습니다(" + publication.get("decision") + "). 다시 결정하지 않습니다.";
+		WeekStatus status = WeekStatus.of(ok.body());
+		if (status.decided()) {
+			return status.batchId() + "은(는) 이미 게시가 결정됐습니다(" + status.decision() + "). 다시 결정하지 않습니다.";
 		}
-		if (Boolean.TRUE.equals(body.get("running"))) {
-			return batchId + "은(는) 평가가 아직 진행 중입니다. 끝난 뒤(EVALUATION_FINISHED) 다시 요청하세요.";
+		if (status.running()) {
+			return status.batchId() + "은(는) 평가가 아직 진행 중입니다. 끝난 뒤(EVALUATION_FINISHED) 다시 요청하세요.";
 		}
-		List<?> selections = body.get("selections") instanceof List<?> list ? list : List.of();
-		Map<String, Object> current = selections.stream()
-				.filter(item -> item instanceof Map<?, ?> row && Boolean.TRUE.equals(row.get("current")))
-				.map(item -> (Map<String, Object>) item).findFirst().orElse(null);
+		WeekStatus.Selection current = status.current();
 		if (current == null) {
-			return batchId + "은(는) 아직 선정이 없습니다. 지금 게시하면 보류로 확정되므로 요청하지 않았습니다.";
+			return status.batchId() + "은(는) 아직 선정이 없습니다. 지금 게시하면 보류로 확정되므로 요청하지 않았습니다.";
 		}
-		if (!"COMPLETED".equals(current.get("status"))) {
-			return batchId + "의 현재 선정 " + current.get("selectionId") + "이(가) 아직 " + current.get("status")
+		if (!current.completed()) {
+			return status.batchId() + "의 현재 선정 " + current.selectionId() + "이(가) 아직 " + current.status()
 					+ "입니다. COMPLETED가 된 뒤 다시 요청하세요.";
 		}
-		boolean publishable = Boolean.TRUE.equals(current.get("publishable"));
 		String code = issue(new AdminConfirmations.Pending(AdminConfirmations.Command.PUBLISH, sunday.toString(), null,
 				false), fromId);
-		return "[게시 확인] " + batchId + " (일요일 " + sunday + ")\n"
-				+ "현재 선정 " + current.get("selectionId") + ": " + current.get("status") + " · " + AdminReplies.text(current.get("completion"))
-				+ " · " + AdminReplies.text(current.get("batchResult")) + " · 게시 가능 " + (publishable ? "예" : "아니오") + "\n"
-				+ (publishable ? "지금 게시를 결정하고 채널에 보냅니다. 결정은 이 주에 한 번뿐이라 되돌릴 수 없습니다.\n"
+		return "[게시 확인] " + status.batchId() + " (일요일 " + sunday + ")\n"
+				+ "현재 선정 " + current.selectionId() + ": " + current.status() + " · " + AdminReplies.text(current.completion())
+				+ " · " + AdminReplies.text(current.batchResult()) + " · 게시 가능 " + (current.publishable() ? "예" : "아니오") + "\n"
+				+ (current.publishable() ? "지금 게시를 결정하고 채널에 보냅니다. 결정은 이 주에 한 번뿐이라 되돌릴 수 없습니다.\n"
 						: "게시할 수 없는 결과라 지금 결정하면 보류(HELD)로 확정되고 채널에는 아무것도 올라가지 않습니다. "
 								+ "되돌릴 수 없습니다. 다시 돌리려면 /recover " + sunday + " 를 먼저 쓰세요.\n")
 				+ confirmLine(code);

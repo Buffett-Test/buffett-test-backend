@@ -124,6 +124,19 @@ class WeeklyStatusTest {
 	}
 
 	@Test
+	void aHeldWeekShowsItsReasonAndTheNotificationServiceIsNotAsked() {
+		OffsetDateTime decided = OffsetDateTime.parse("2026-12-21T00:00:00Z");
+		when(records.find(BATCH)).thenReturn(Optional.of(new PublicationRecords.Decision(BATCH, "HELD", "SEL-2",
+				"NOT_VERIFIED", List.of("검산 실패"), null, decided, null, null)));
+
+		var body = status.of(WINDOW).orElseThrow();
+
+		assertEquals("NOT_VERIFIED", map(body.get("publication")).get("holdReason"));
+		assertNull(body.get("notification"));
+		verify(notification, never()).publicationStatus(org.mockito.ArgumentMatchers.anyString());
+	}
+
+	@Test
 	void aNotificationServiceThatCannotBeReadIsSaidSo() {
 		OffsetDateTime decided = OffsetDateTime.parse("2026-12-21T00:00:00Z");
 		when(records.find(BATCH)).thenReturn(Optional.of(new PublicationRecords.Decision(BATCH, "NO_CANDIDATES", "SEL-2",
