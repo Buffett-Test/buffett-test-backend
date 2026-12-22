@@ -1,4 +1,4 @@
-package com.buffetttest.data;
+package com.buffetttest.data.snapshot;
 
 import static org.springframework.http.HttpStatus.BAD_REQUEST;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
@@ -23,13 +23,13 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
-import com.buffetttest.data.dart.ElementsController;
-import com.buffetttest.data.dart.ValuationController;
-import com.buffetttest.data.ecos.MacroController;
-import com.buffetttest.data.krx.RelativeChartController;
-import com.buffetttest.data.outlook.SectorOutlookController;
 
 import tools.jackson.databind.json.JsonMapper;
+import com.buffetttest.data.dart.ElementsService;
+import com.buffetttest.data.ecos.MacroService;
+import com.buffetttest.data.krx.RelativeChartService;
+import com.buffetttest.data.outlook.SectorOutlookService;
+import com.buffetttest.data.valuation.ValuationService;
 
 @RestController
 class SnapshotController {
@@ -39,14 +39,14 @@ class SnapshotController {
 
 	private final JdbcClient jdbc;
 	private final JsonMapper json;
-	private final ElementsController elements;
-	private final ValuationController valuation;
-	private final MacroController macro;
-	private final SectorOutlookController outlook;
-	private final RelativeChartController sectors;
+	private final ElementsService elements;
+	private final ValuationService valuation;
+	private final MacroService macro;
+	private final SectorOutlookService outlook;
+	private final RelativeChartService sectors;
 
-	SnapshotController(JdbcClient jdbc, JsonMapper json, ElementsController elements, ValuationController valuation, MacroController macro,
-			SectorOutlookController outlook, RelativeChartController sectors) {
+	SnapshotController(JdbcClient jdbc, JsonMapper json, ElementsService elements, ValuationService valuation, MacroService macro,
+			SectorOutlookService outlook, RelativeChartService sectors) {
 		this.jdbc = jdbc;
 		this.json = json;
 		this.elements = elements;

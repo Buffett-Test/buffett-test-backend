@@ -1,4 +1,4 @@
-package com.buffetttest.data.dart;
+package com.buffetttest.data.company;
 
 import static com.buffetttest.data.dart.Elements.obj;
 import static com.buffetttest.data.krx.PriceHistory.ratio;
@@ -13,7 +13,7 @@ final class PublicCompany {
 
 	private PublicCompany() {}
 
-	/** elements는 ElementsController.elements(…, false) 결과, company는 구성종목의 name·market */
+	/** elements는 ElementsService.elements(…, false) 결과, company는 구성종목의 name·market */
 	@SuppressWarnings("unchecked")
 	static Map<String, Object> of(Map<String, Object> elements, Map<String, Object> company) {
 		Map<String, Object> sections = (Map<String, Object>) elements.get("sections");

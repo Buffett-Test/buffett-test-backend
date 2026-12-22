@@ -1,4 +1,4 @@
-package com.buffetttest.data.dart;
+package com.buffetttest.data.valuation;
 
 import static com.buffetttest.data.dart.Elements.obj;
 import static com.buffetttest.data.krx.PriceHistory.ratio;
@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import com.buffetttest.data.dart.Elements;
+import com.buffetttest.data.dart.Reports;
 
 /**
  * 스냅샷 valuation 절의 screeningMetrics(사전 선별용)와 annualMetrics(Small 공통표, 최근 확정 사업연도).
@@ -159,26 +161,38 @@ final class Metrics {
 	}
 
 	static Map<String, Object> build(long cap, Fin ttm, String latestPeriod, List<Fin> annual, List<Quarter> quarters, String basis) {
-		List<Map<String, Object>> annualMetrics = new ArrayList<>(), screening = new ArrayList<>();
-		Fin fy = annual.isEmpty() ? null : annual.getFirst();
+		List<Map<String, Object>> screening = new ArrayList<>(trailing(cap, ttm, latestPeriod, annual, basis));
+		screening.addAll(fiveYears(cap, ttm, annual, basis));
+		screening.addAll(quarterTrend(quarters, latestPeriod, basis));
+		return obj("screeningMetrics", screening, "annualMetrics", annualMetrics(cap, annual, basis));
+	}
 
-		// ── annualMetrics: 최근 확정 사업연도 ──
-		if (fy != null) {
-			String p = fy.period(), s = scope(basis, fy);
-			Fin before = annual.size() > 1 ? annual.get(1) : null;
-			annualMetrics.add(per(cap, fy.ni(), p, "FY", s, "시가총액 ÷ " + p + " 순이익"));
-			annualMetrics.add(pbr(cap, fy.eqOwn(), p, "FY", s, "시가총액 ÷ " + p + " 기말 자본"));
-			Long avgEq = before == null || before.eqOwn() == null || fy.eqOwn() == null ? null : (fy.eqOwn() + before.eqOwn()) / 2;
-			annualMetrics.add(m("ROE", avgEq == null || avgEq <= 0 ? null : div(fy.ni(), avgEq), p, "FY", "RATIO", s,
-					"순이익 ÷ 기초·기말 평균 자본", avgEq == null ? "기초 자본 값 없음" : "평균 자본 0 이하 또는 순이익 값 없음"));
-			annualMetrics.add(m("ROIC", roic(fy), p, "FY", "RATIO", basis,
-					"영업이익 × (1 − 유효세율 " + ratio(taxRate(fy.tax(), fy.pretax())) + ") ÷ (자본총계 + 차입금 − 현금)", "영업이익·투하자본 값 없음 또는 투하자본 0 이하"));
-			Long fcf = fy.cfo() == null || fy.capex() == null ? null : fy.cfo() - fy.capex();
-			annualMetrics.add(m("FCF_YIELD", fcf == null ? null : (double) fcf / cap, p, "FY", "RATIO", basis,
-					"(영업현금흐름 − 유형·무형자산 취득) ÷ 시가총액", "영업현금흐름·유형자산 취득 값 없음"));
+	/** annualMetrics: 최근 확정 사업연도. 연간 재무가 없으면 비어 있다 */
+	private static List<Map<String, Object>> annualMetrics(long cap, List<Fin> annual, String basis) {
+		List<Map<String, Object>> annualMetrics = new ArrayList<>();
+		if (annual.isEmpty()) {
+			return annualMetrics;
 		}
+		Fin fy = annual.getFirst();
+		String p = fy.period(), s = scope(basis, fy);
+		Fin before = annual.size() > 1 ? annual.get(1) : null;
+		annualMetrics.add(per(cap, fy.ni(), p, "FY", s, "시가총액 ÷ " + p + " 순이익"));
+		annualMetrics.add(pbr(cap, fy.eqOwn(), p, "FY", s, "시가총액 ÷ " + p + " 기말 자본"));
+		Long avgEq = before == null || before.eqOwn() == null || fy.eqOwn() == null ? null : (fy.eqOwn() + before.eqOwn()) / 2;
+		annualMetrics.add(m("ROE", avgEq == null || avgEq <= 0 ? null : div(fy.ni(), avgEq), p, "FY", "RATIO", s,
+				"순이익 ÷ 기초·기말 평균 자본", avgEq == null ? "기초 자본 값 없음" : "평균 자본 0 이하 또는 순이익 값 없음"));
+		annualMetrics.add(m("ROIC", roic(fy), p, "FY", "RATIO", basis,
+				"영업이익 × (1 − 유효세율 " + ratio(taxRate(fy.tax(), fy.pretax())) + ") ÷ (자본총계 + 차입금 − 현금)", "영업이익·투하자본 값 없음 또는 투하자본 0 이하"));
+		Long fcf = fy.cfo() == null || fy.capex() == null ? null : fy.cfo() - fy.capex();
+		annualMetrics.add(m("FCF_YIELD", fcf == null ? null : (double) fcf / cap, p, "FY", "RATIO", basis,
+				"(영업현금흐름 − 유형·무형자산 취득) ÷ 시가총액", "영업현금흐름·유형자산 취득 값 없음"));
+		return annualMetrics;
+	}
 
-		// ── screeningMetrics: 최근 4분기·최근 분기말 ──
+	/** screeningMetrics 중 최근 4분기·최근 분기말 값 */
+	private static List<Map<String, Object>> trailing(long cap, Fin ttm, String latestPeriod, List<Fin> annual, String basis) {
+		List<Map<String, Object>> screening = new ArrayList<>();
+		Fin fy = annual.isEmpty() ? null : annual.getFirst();
 		String t = ttm.period(), s = scope(basis, ttm);
 		screening.add(per(cap, ttm.ni(), t, "TTM", s, "시가총액 ÷ 최근 4분기 순이익"));
 		screening.add(pbr(cap, ttm.eqOwn(), latestPeriod, "QUARTER", s, "시가총액 ÷ " + latestPeriod + " 기말 자본"));
@@ -199,8 +213,13 @@ final class Metrics {
 			screening.add(m("INTEREST_COVERAGE", fy.interestPaid() == null || fy.interestPaid() == 0 ? null : div(fy.op(), Math.abs(fy.interestPaid())),
 					fy.period(), "FY", "MULTIPLE", basis, "영업이익 ÷ 현금흐름표 이자의 지급", "이자 지급 없음 또는 값 없음"));
 		}
+		return screening;
+	}
 
-		// 5개 연도: 있는 연도만
+	/** screeningMetrics 중 5개 연도 값: 있는 연도만 */
+	private static List<Map<String, Object>> fiveYears(long cap, Fin ttm, List<Fin> annual, String basis) {
+		List<Map<String, Object>> screening = new ArrayList<>();
+		String t = ttm.period(), s = scope(basis, ttm);
 		List<Fin> five = annual.subList(0, Math.min(5, annual.size()));
 		String range = five.isEmpty() ? null : five.getLast().period() + "~" + five.getFirst().period();
 		String years = five.size() + "개 연도";
@@ -230,8 +249,12 @@ final class Metrics {
 				years + " 영업현금흐름 합 ÷ 순이익 합", "순이익 합 0 이하 또는 값 없음"));
 		screening.add(count("CFO_NEGATIVE_LAST2", five.subList(0, Math.min(2, five.size())), f -> f.cfo() != null && f.cfo() < 0,
 				five.isEmpty() ? null : five.getFirst().period(), basis, "최근 2개 사업연도 중 영업현금흐름 적자 연수"));
+		return screening;
+	}
 
-		// 실적 개선: 분기 단독, 전년 동기 대비
+	/** screeningMetrics 중 실적 개선: 분기 단독, 전년 동기 대비 */
+	private static List<Map<String, Object>> quarterTrend(List<Quarter> quarters, String latestPeriod, String basis) {
+		List<Map<String, Object>> screening = new ArrayList<>();
 		Quarter last = quarters.isEmpty() ? null : quarters.getFirst();
 		String qp = last == null ? latestPeriod : last.period();
 		Double nowMargin = last == null ? null : margin(last.now().op(), last.now().revenue());
@@ -251,8 +274,7 @@ final class Metrics {
 				"QUARTER", "COUNT", basis, "최근 4분기 중 영업이익이 전년 동기보다 줄어든 분기 수", "최근 4분기 단독 값이 모두 있어야 함"));
 		screening.add(m("PROFITABLE_QUARTERS_4Q", full ? four.stream().filter(q -> q.now().op() > 0).count() : null, qRange,
 				"QUARTER", "COUNT", basis, "최근 4분기 중 영업이익 흑자 분기 수", "최근 4분기 단독 값이 모두 있어야 함"));
-
-		return obj("screeningMetrics", screening, "annualMetrics", annualMetrics);
+		return screening;
 	}
 
 	private static Map<String, Object> count(String name, List<Fin> fs, Predicate<Fin> p, String period, String scope, String formula) {

@@ -51,6 +51,16 @@ class ReportDocumentTest {
 	}
 
 	@Test
+	void 서술_요소와_원문_보충_항목을_스냅샷이_합치는_순서대로_모두_만든다() {
+		var doc = new Excerpts.Doc(new ReportDocument(ReportDocument.sections(XML)), "S1");
+		List<String> items = Excerpts.build(doc, doc, null, true).stream()
+				.map(e -> e.get("section") + (e.get("field") == null ? "" : "/" + e.get("field"))).toList();
+		assertEquals(List.of("segments", "segments/segmentNotes", "shareholderReturns/convertibles", "businessOverview",
+				"operatingTrends", "rnd", "industryChanges", "mdna", "audit/internalControlOpinion", "contingencies", "sanctions",
+				"governance/relatedTransactions", "disclosures", "subsequentEvents"), items);
+	}
+
+	@Test
 	void 분기보고서의_제재는_기재하지_않음이라_NOT_APPLICABLE() {
 		String xml = "<TITLE>XI. 그 밖에</TITLE><TITLE>3. 제재 등과 관련된 사항</TITLE>"
 				+ "<P>제재 등과 관련된 사항은 기업공시서식 작성기준에 따라 분기보고서에 기재하지 않습니다.(반기ㆍ사업보고서에 기재 예정)</P>";

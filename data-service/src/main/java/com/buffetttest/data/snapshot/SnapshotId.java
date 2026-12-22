@@ -1,4 +1,4 @@
-package com.buffetttest.data;
+package com.buffetttest.data.snapshot;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;

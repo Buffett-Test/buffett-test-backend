@@ -1,4 +1,4 @@
-package com.buffetttest.data.dart;
+package com.buffetttest.data.label;
 
 import static com.buffetttest.data.dart.Elements.obj;
 import static org.springframework.http.HttpStatus.NOT_FOUND;
@@ -11,33 +11,32 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestParam;
-import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.server.ResponseStatusException;
 
 import tools.jackson.databind.json.JsonMapper;
+import com.buffetttest.data.dart.DartClient;
+import com.buffetttest.data.dart.ElementsService;
+import com.buffetttest.data.dart.Industry;
 
 // A06-01: 워커(CompanyLabeler API 초안)로 종목 라벨을 받아 검수 대기로 저장하고, 관리자가 승인한다(결정 기록 25절)
-@RestController
-public class LabelController {
+@Service
+public class LabelService {
 
 	private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
 
 	private final JdbcClient jdbc;
 	private final JsonMapper json;
 	private final DartClient dart;
-	private final ElementsController elements;
+	private final ElementsService elements;
 	private final RestClient worker;
 
-	LabelController(JdbcClient jdbc, JsonMapper json, DartClient dart, ElementsController elements, @Value("${processor.url}") String url) {
+	LabelService(JdbcClient jdbc, JsonMapper json, DartClient dart, ElementsService elements, @Value("${processor.url}") String url) {
 		this.jdbc = jdbc;
 		this.json = json;
 		this.dart = dart;
@@ -48,8 +47,7 @@ public class LabelController {
 	}
 
 	/** stockCode가 없으면 현재 구성종목 전체를 차례로. baseDate(YYYYMMDD)까지 수집한 정기보고서로 라벨링한다 */
-	@PostMapping("/admin/labels/run")
-	Map<String, Object> run(@RequestParam(required = false) String stockCode, @RequestParam String baseDate) {
+	Map<String, Object> run(String stockCode, String baseDate) {
 		List<String> targets = stockCode != null ? List.of(stockCode)
 				: jdbc.sql("SELECT stock_code FROM constituent WHERE end_date IS NULL ORDER BY market, stock_code").query(String.class).list();
 		List<Map<String, Object>> labeled = new ArrayList<>(), failed = new ArrayList<>();
@@ -115,8 +113,7 @@ public class LabelController {
 	}
 
 	/** 검수 목록 */
-	@GetMapping("/admin/labels")
-	List<Map<String, Object>> list(@RequestParam(defaultValue = "PENDING_REVIEW") String status) {
+	List<Map<String, Object>> list(String status) {
 		return jdbc.sql("""
 				SELECT l.corp_code, c.stock_code, c.corp_name, l.as_of, l.labels::text, l.company_type, l.rationale, l.issues::text
 				FROM company_label l JOIN dart_corp c USING (corp_code) WHERE l.status = ? ORDER BY c.stock_code""")
@@ -129,8 +126,7 @@ public class LabelController {
 
 	/** 승인. labels를 주면 그걸로 고쳐 승인한다(라벨은 표준 목록 안에서만, 기업 유형은 다시 계산) */
 	@SuppressWarnings("unchecked")
-	@PostMapping("/admin/labels/approve")
-	Map<String, Object> approve(@RequestBody Map<String, Object> body) {
+	Map<String, Object> approve(Map<String, Object> body) {
 		String corp = (String) body.get("corpCode");
 		LocalDate asOf = LocalDate.parse((String) body.get("asOf"));
 		List<Map<String, Object>> labels = (List<Map<String, Object>>) body.get("labels");
@@ -153,7 +149,7 @@ public class LabelController {
 	}
 
 	/** 사전 선별용: 승인된 최신 라벨. 없으면 null */
-	Map<String, Object> approved(String corp) {
+	public Map<String, Object> approved(String corp) {
 		return jdbc.sql("SELECT labels::text, company_type FROM company_label WHERE corp_code = ? AND status = 'APPROVED' ORDER BY as_of DESC LIMIT 1")
 				.param(corp)
 				.query((rs, i) -> obj("segmentLabels", json.readValue(rs.getString(1), List.class), "companyType", rs.getString(2)))

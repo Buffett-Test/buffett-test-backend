@@ -7,9 +7,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** 공시 목록에서 정기보고서 기간을 고른다. ponytail: 12월 결산 기업만 (다른 결산월은 예외) */
-final class Reports {
+public final class Reports {
 
-	record Period(int year, int month) implements Comparable<Period> {
+	public record Period(int year, int month) implements Comparable<Period> {
 		public int compareTo(Period o) {
 			return Integer.compare(year * 100 + month, o.year * 100 + o.month);
 		}
@@ -19,7 +19,7 @@ final class Reports {
 			return year + "." + (month < 10 ? "0" : "") + month;
 		}
 
-		String reprtCode() {
+		public String reprtCode() {
 			return switch (month) {
 				case 3 -> "11013";
 				case 6 -> "11012";
@@ -29,14 +29,14 @@ final class Reports {
 		}
 	}
 
-	record Report(String rceptNo, String name, String rceptDt) {}
+	public record Report(String rceptNo, String name, String rceptDt) {}
 
 	private static final Pattern NAME = Pattern.compile("(사업|반기|분기)보고서 \\((\\d{4})\\.(\\d{2})\\)");
 
 	private Reports() {}
 
 	/** 기준일(YYYYMMDD)까지 제출된 정기보고서: 기간별 최신 정정본 */
-	static TreeMap<Period, Report> periods(List<Map<String, String>> rows, String baseDate) {
+	public static TreeMap<Period, Report> periods(List<Map<String, String>> rows, String baseDate) {
 		TreeMap<Period, Report> got = new TreeMap<>();
 		for (Map<String, String> r : rows) {
 			Matcher m = NAME.matcher(r.get("report_nm"));
@@ -60,9 +60,9 @@ final class Reports {
 	}
 
 	/** 평가에 쓰는 기간: 최신, 최신 사업보고서, 최신 반기·사업보고서(⑪⑮), 직전 기간(⑦ 비교). 없으면 null */
-	record Picked(Period latest, Period annual, Period holding, Period previous) {}
+	public record Picked(Period latest, Period annual, Period holding, Period previous) {}
 
-	static Picked pick(TreeMap<Period, Report> got) {
+	public static Picked pick(TreeMap<Period, Report> got) {
 		if (got.isEmpty()) {
 			return null;
 		}

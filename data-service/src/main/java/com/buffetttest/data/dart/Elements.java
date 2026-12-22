@@ -9,21 +9,21 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
-
 import com.buffetttest.data.dart.Reports.Period;
+
 
 /**
  * OpenDART 구조화 응답 → 스냅샷 절(①③⑨⑫⑮). make_sample.py의 규칙을 옮겼다. 금액은 원 단위 정수, 비율은 소수.
  * 원문에서만 나오는 값(미상환 CB·BW 표, 내부회계 의견, 대주주 거래)은 null로 두고 A01-04에서 채운다.
  */
-final class Elements {
+public final class Elements {
 
 	private Elements() {}
 
 	// ── 공통 ──────────────────────────────────────────────
 
 	/** null 값을 허용하는 순서 있는 맵 */
-	static Map<String, Object> obj(Object... kv) {
+	public static Map<String, Object> obj(Object... kv) {
 		Map<String, Object> m = new LinkedHashMap<>();
 		for (int i = 0; i < kv.length; i += 2) {
 			m.put((String) kv[i], kv[i + 1]);
@@ -31,7 +31,7 @@ final class Elements {
 		return m;
 	}
 
-	static Long num(String s) {
+	public static Long num(String s) {
 		if (s == null) {
 			return null;
 		}
@@ -54,7 +54,7 @@ final class Elements {
 	 * 응답 행 중 접수일이 기준일 뒤인 것(마감 후 정정본)이 있으면 그 응답을 쓰지 않는다.
 	 * OpenDART는 정정 전 값을 주지 않으므로 응답 전체를 빼고 issues에 남긴다
 	 */
-	static List<Map<String, String>> beforeDeadline(List<Map<String, String>> rows, String baseDate, String label,
+	public static List<Map<String, String>> beforeDeadline(List<Map<String, String>> rows, String baseDate, String label,
 			List<Map<String, Object>> issues) {
 		String late = rows.stream().map(r -> r.getOrDefault("rcept_no", "")).filter(r -> r.length() >= 8 && r.substring(0, 8).compareTo(baseDate) > 0)
 				.max(String::compareTo).orElse(null);
@@ -70,7 +70,7 @@ final class Elements {
 	 * 연결(CFS) 기준인데 그 기간 OpenDART에 연결 재무가 없으면 별도(OFS)를 쓰고 SEPARATE_FALLBACK을 남긴다.
 	 * 예: 2025년에는 종속회사가 없다가 2026년에 생긴 회사(알지노믹스·에코프로머티)
 	 */
-	static List<Map<String, String>> statementsOrSeparate(java.util.function.Function<String, List<Map<String, String>>> fetch, String fs,
+	public static List<Map<String, String>> statementsOrSeparate(java.util.function.Function<String, List<Map<String, String>>> fetch, String fs,
 			String label, List<Map<String, Object>> issues) {
 		List<Map<String, String>> rows = fetch.apply(fs);
 		if (!rows.isEmpty() || !fs.equals("CFS")) {
@@ -84,25 +84,25 @@ final class Elements {
 		return rows;
 	}
 
-	static Map<String, Object> head(String evidenceId, List<String> sourceIds, String presence) {
+	public static Map<String, Object> head(String evidenceId, List<String> sourceIds, String presence) {
 		return obj("evidenceId", evidenceId, "sourceIds", sourceIds, "presence", presence);
 	}
 
 	// ── ① 핵심 재무 ───────────────────────────────────────
 
-	record Account(List<String> sj, List<String> ids, List<String> names) {}
+	public record Account(List<String> sj, List<String> ids, List<String> names) {}
 
 	private static final List<String> IS = List.of("IS", "CIS"), BS = List.of("BS"), CF = List.of("CF");
-	static final Account REVENUE = new Account(IS, List.of("ifrs-full_Revenue"), List.of("매출액", "수익(매출액)", "영업수익", "매출"));
-	static final Account OP = new Account(IS, List.of("dart_OperatingIncomeLoss"), List.of("영업이익", "영업이익(손실)", "영업손실"));
-	static final Account NI = new Account(IS, List.of("ifrs-full_ProfitLoss"), List.of("당기순이익", "당기순이익(손실)", "분기순이익", "반기순이익"));
-	static final Account NI_OWN = new Account(IS, List.of("ifrs-full_ProfitLossAttributableToOwnersOfParent"), List.of());
+	public static final Account REVENUE = new Account(IS, List.of("ifrs-full_Revenue"), List.of("매출액", "수익(매출액)", "영업수익", "매출"));
+	public static final Account OP = new Account(IS, List.of("dart_OperatingIncomeLoss"), List.of("영업이익", "영업이익(손실)", "영업손실"));
+	public static final Account NI = new Account(IS, List.of("ifrs-full_ProfitLoss"), List.of("당기순이익", "당기순이익(손실)", "분기순이익", "반기순이익"));
+	public static final Account NI_OWN = new Account(IS, List.of("ifrs-full_ProfitLossAttributableToOwnersOfParent"), List.of());
 	static final Account ASSETS = new Account(BS, List.of("ifrs-full_Assets"), List.of("자산총계"));
-	static final Account DEBT = new Account(BS, List.of("ifrs-full_Liabilities"), List.of("부채총계"));
-	static final Account EQ = new Account(BS, List.of("ifrs-full_Equity"), List.of("자본총계"));
-	static final Account EQ_OWN = new Account(BS, List.of("ifrs-full_EquityAttributableToOwnersOfParent"), List.of());
-	static final Account CASH = new Account(BS, List.of("ifrs-full_CashAndCashEquivalents"), List.of("현금및현금성자산"));
-	static final Account CFO = new Account(CF, List.of("ifrs-full_CashFlowsFromUsedInOperatingActivities"),
+	public static final Account DEBT = new Account(BS, List.of("ifrs-full_Liabilities"), List.of("부채총계"));
+	public static final Account EQ = new Account(BS, List.of("ifrs-full_Equity"), List.of("자본총계"));
+	public static final Account EQ_OWN = new Account(BS, List.of("ifrs-full_EquityAttributableToOwnersOfParent"), List.of());
+	public static final Account CASH = new Account(BS, List.of("ifrs-full_CashAndCashEquivalents"), List.of("현금및현금성자산"));
+	public static final Account CFO = new Account(CF, List.of("ifrs-full_CashFlowsFromUsedInOperatingActivities"),
 			List.of("영업활동현금흐름", "영업활동으로 인한 현금흐름", "영업활동으로부터의 순현금유입"));
 	static final Account CFI = new Account(CF, List.of("ifrs-full_CashFlowsFromUsedInInvestingActivities"),
 			List.of("투자활동현금흐름", "투자활동으로 인한 현금흐름"));
@@ -119,7 +119,7 @@ final class Elements {
 	 * 설비투자(양수): 유형자산 취득 + 무형자산 취득 행 합(계약 v2 FCF의 "유형·무형 영업자산의 현금 취득액").
 	 * 유형자산 취득이 없으면 null, 무형자산 취득 행이 없으면 0으로 본다
 	 */
-	static Long capex(List<Map<String, String>> rows, String field) {
+	public static Long capex(List<Map<String, String>> rows, String field) {
 		Long ppe = pick(rows, CAPEX, field);
 		if (ppe == null) {
 			return null;
@@ -137,7 +137,7 @@ final class Elements {
 	}
 
 	/** 계정 ID(옛 접두어 ifrs_ 포함) 우선, 없으면 계정명. 값이 없으면 null */
-	static Long pick(List<Map<String, String>> rows, Account a, String field) {
+	public static Long pick(List<Map<String, String>> rows, Account a, String field) {
 		List<String> ids = new ArrayList<>();
 		a.ids().forEach(i -> {
 			ids.add(i);
@@ -167,7 +167,7 @@ final class Elements {
 	 * (예: 미래에셋생명 차입부채 아래 사채). 단기·장기·유동성 행은 금액이 우연히 같을 수 있어 상위로 보지 않는다.
 	 * ponytail: 금액 일치로 상하위를 추정. 하위 행 일부가 이름 규칙에 안 걸리는 회사는 여전히 이중 합산될 수 있다
 	 */
-	static Long borrowings(List<Map<String, String>> rows, String field) {
+	public static Long borrowings(List<Map<String, String>> rows, String field) {
 		List<Long> vals = new ArrayList<>(); // 이어지는 차입금 행 묶음. 차입금이 아닌 행이 끼면 null로 끊는다
 		List<Boolean> generic = new ArrayList<>();
 		for (Map<String, String> r : rows) {

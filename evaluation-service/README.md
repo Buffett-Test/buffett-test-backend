@@ -8,7 +8,7 @@
 
 결정 기록 §12·15–16의 세 관점(저평가, 수익성·건전성, 실적 개선)과 세 공통 제외 조건(최근 5영업일 연속 거래량 0, 연간 재무 3개년 미만, 자본총계 음수)을 사용한다. 사업 부문 라벨이 준비되기 전에는 DART 중분류를 쓴다. 선별용 지표와 Small의 사업연도 공통표는 정의와 기간을 구분한다. [결정 기록 §12](../../buffett-test-architecture/docs/결정_기록.md#12-사전-선별-규칙-2026-11-27) · [운영 스냅샷 스키마](https://github.com/Buffett-Test/buffett-test-architecture/blob/main/docs/architecture/스냅샷_스키마.md)
 
-`GET /v1/screening-metrics?priceDate&asOf`의 현행 생산 코드는 `priceDate`에 `YYYYMMDD`를 받아 실제 거래일을 ISO 날짜로 돌려준다. 응답은 `priceDate`, `asOf`, `companies`, `failed`를 포함한다. `companies[]`에는 기업 ID, 이름, 시장, 시총, 아래 제외 판정 지표 및 `issues`가 있다. `failed[]`는 수집 전 등으로 기업 자료를 구성하지 못한 사유다. 응답 표본은 아래 팀원 A 인계 확인을 따른다. [배치 조회 코드](../data-service/src/main/java/com/buffetttest/data/dart/ValuationController.java)
+`GET /v1/screening-metrics?priceDate&asOf`의 현행 생산 코드는 `priceDate`에 `YYYYMMDD`를 받아 실제 거래일을 ISO 날짜로 돌려준다. 응답은 `priceDate`, `asOf`, `companies`, `failed`를 포함한다. `companies[]`에는 기업 ID, 이름, 시장, 시총, 아래 제외 판정 지표 및 `issues`가 있다. `failed[]`는 수집 전 등으로 기업 자료를 구성하지 못한 사유다. 응답 표본은 아래 팀원 A 인계 확인을 따른다. [배치 조회 코드](../data-service/src/main/java/com/buffetttest/data/valuation/ValuationService.java)
 
 | 기존 필드 | 현재 생산 의미 | 공통 제외 판정 |
 | --- | --- | --- |
@@ -16,7 +16,7 @@
 | `screeningMetrics[]`의 `ANNUAL_YEARS` | `value`는 연간 재무가 확보된 사업연도 수이며 최대 5, `periodType=FY`, `unit=COUNT`다. 연간 재무가 없으면 `null`이 아니라 0이다. | 3개년 미만(0 포함)이면 제외. |
 | `screeningMetrics[]`의 `TOTAL_EQUITY` | 최신 보고 시점의 기말 자본총계. `periodType=QUARTER`, `unit=KRW`이며 최근 분기 보고서에 값이 없으면 `value=null`과 사유를 제공한다. 공통 제외 판정값 중 실제로 `null`이 되는 것은 이것뿐이다. | 음수면 제외. `null`은 판정 불가로 제외한다(§21). |
 
-[거래량 계산](../data-service/src/main/java/com/buffetttest/data/krx/PriceHistory.java) · [재무 지표 계산](../data-service/src/main/java/com/buffetttest/data/dart/Metrics.java)
+[거래량 계산](../data-service/src/main/java/com/buffetttest/data/krx/PriceHistory.java) · [재무 지표 계산](../data-service/src/main/java/com/buffetttest/data/valuation/Metrics.java)
 
 ### B02 선별 결정
 

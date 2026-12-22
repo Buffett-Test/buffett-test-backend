@@ -10,8 +10,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
-
 import com.buffetttest.data.krx.PriceHistory.Day;
+
 
 /**
  * 리포트의 시장 대비 움직임(결정 기록 32절, 웹 화면 설계 4-1). 시장 평균(같은 시장 구성종목 동일가중, 해당 종목 제외)을 기준선으로

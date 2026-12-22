@@ -14,7 +14,7 @@ import java.time.temporal.TemporalAdjusters;
  */
 public record Week(OffsetDateTime asOf, String priceDate, String baseDate) {
 
-	static final ZoneId KST = ZoneId.of("Asia/Seoul");
+	public static final ZoneId KST = ZoneId.of("Asia/Seoul");
 	private static final DateTimeFormatter YMD = DateTimeFormatter.BASIC_ISO_DATE;
 
 	public static Week of(ZonedDateTime now) {
