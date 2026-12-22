@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.SplittableRandom;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
 
 import org.slf4j.Logger;
@@ -22,7 +23,7 @@ import com.buffetttest.notification.telegram.TelegramClient;
  * recorded: the date alone decides the quote. A send that fails is logged and that day is skipped.
  */
 @Component
-class DailyQuote {
+public class DailyQuote {
 
 	private static final Logger log = LoggerFactory.getLogger(DailyQuote.class);
 	private static final String KST = "Asia/Seoul";
@@ -49,7 +50,7 @@ class DailyQuote {
 	@Scheduled(cron = "0 55 8 * * MON-FRI", zone = KST)
 	void send() {
 		List<Quote> all = quotes.get();
-		if (all.isEmpty() || !telegram.configured() || chatId.isEmpty()) {
+		if (!sendable(all)) {
 			log.info("Daily quote not sent: no quotes, bot token or channel");
 			return;
 		}
@@ -60,6 +61,21 @@ class DailyQuote {
 		} else {
 			log.warn("Daily quote skipped today: {}", result);
 		}
+	}
+
+	/** The post of a random ready quote for the admin's {@code /quote}; null if nothing can be sent. */
+	public String random() {
+		List<Quote> all = quotes.get();
+		return sendable(all) ? all.get(ThreadLocalRandom.current().nextInt(all.size())).message() : null;
+	}
+
+	/** Sends a post that {@link #random} gave to the channel, once. The scheduled quote of the day is not affected. */
+	public TelegramClient.Result sendNow(String post) {
+		return telegram.sendSilently(chatId, post);
+	}
+
+	private boolean sendable(List<Quote> all) {
+		return !all.isEmpty() && telegram.configured() && !chatId.isEmpty();
 	}
 
 	/**

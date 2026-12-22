@@ -30,6 +30,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import tools.jackson.core.type.TypeReference;
+import com.buffetttest.notification.quote.DailyQuote;
 import com.buffetttest.notification.telegram.TelegramClient;
 import com.buffetttest.notification.Examples;
 
@@ -48,9 +49,10 @@ class AdminBotTest {
 
 	private final AdminApi api = mock(AdminApi.class);
 	private final TelegramClient telegram = mock(TelegramClient.class);
+	private final DailyQuote quotes = mock(DailyQuote.class);
 	private final MemoryConfirmations confirmations = new MemoryConfirmations();
 	private final MutableClock clock = new MutableClock(MONDAY);
-	private final AdminBot bot = new AdminBot(api, confirmations, telegram, Duration.ofMinutes(5), clock);
+	private final AdminBot bot = new AdminBot(api, confirmations, telegram, quotes, Duration.ofMinutes(5), clock);
 	private long nextUpdate = 1;
 
 	private String say(long from, String text) {
@@ -150,6 +152,42 @@ class AdminBotTest {
 		assertTrue(say("/confirm " + code.toLowerCase()).startsWith("재평가를 시작했습니다: 2026-W52\n다시 평가: 000660"));
 		assertEquals("이미 쓴 확인 코드입니다. 다시 실행하지 않습니다.", say("/confirm " + code));
 		verify(api, times(1)).recover(SUNDAY);
+	}
+
+	// --- /quote ---
+
+	@Test
+	void quoteShowsARandomPostAndSendsThatVeryPostOnceAfterConfirmation() {
+		when(quotes.random()).thenReturn("첫째 글", "둘째 글");
+		String asked = say("/quote");
+		assertTrue(asked.startsWith("[명언 발송 확인]"), asked);
+		assertTrue(asked.contains("첫째 글"), asked);
+		assertTrue(say("/quote").contains("둘째 글"));
+		verify(quotes, never()).sendNow(any());
+
+		when(quotes.sendNow("첫째 글")).thenReturn(new TelegramClient.Posted(1));
+		assertTrue(say(OTHER_ADMIN, "/confirm " + code(asked)).startsWith("다른 관리자가"));
+		assertEquals("명언을 채널에 올렸습니다.", say("/confirm " + code(asked)));
+		assertTrue(say("/confirm " + code(asked)).startsWith("이미 쓴 확인 코드"));
+		verify(quotes, times(1)).sendNow(any());
+		verifyNoInteractions(api);
+	}
+
+	@Test
+	void quoteGetsNoCodeWhenNothingCanBeSentAndTakesNoArgument() {
+		when(quotes.random()).thenReturn(null);
+		String reply = say("/quote");
+		assertTrue(reply.startsWith("보낼 수 있는 명언이 없거나"), reply);
+		assertFalse(reply.contains("/confirm"));
+		assertEquals("사용법: /quote", say("/quote 39"));
+	}
+
+	@Test
+	void aQuoteThatWasNotPostedSaysSo() {
+		when(quotes.random()).thenReturn("글");
+		when(quotes.sendNow("글")).thenReturn(new TelegramClient.Rejected(400), new TelegramClient.Lost("timeout"));
+		assertTrue(say("/confirm " + code(say("/quote"))).contains("채널에 올라가지 않았습니다"));
+		assertTrue(say("/confirm " + code(say("/quote"))).contains("채널을 확인하기 전에는 다시 보내지 마세요"));
 	}
 
 	// --- /evaluate, /publish (backend #57) ---

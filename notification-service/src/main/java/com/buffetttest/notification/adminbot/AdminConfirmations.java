@@ -22,10 +22,10 @@ class AdminConfirmations {
 	private static final SecureRandom RANDOM = new SecureRandom();
 
 	enum Command {
-		RECOVER, RESEND, REVOKE, EVALUATE, PUBLISH
+		RECOVER, RESEND, REVOKE, EVALUATE, PUBLISH, QUOTE
 	}
 
-	/** What {@code /confirm} runs. {@code target} is the Sunday, the selectionId or the reportId. */
+	/** What {@code /confirm} runs. {@code target} is the Sunday, the selectionId, the reportId or the whole quote post. */
 	record Pending(Command command, String target, String reason, boolean confirmedNotPosted) {}
 
 	/** Why a code was not used, or the command it gave. */

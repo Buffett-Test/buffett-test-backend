@@ -9,6 +9,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
+import com.buffetttest.notification.telegram.TelegramClient;
+
 /** The admin bot's reply texts: what each answer of the admin API reads as in the admin chat (backend #50, #57). */
 final class AdminReplies {
 
@@ -24,7 +26,8 @@ final class AdminReplies {
 			/publish [일요일] - 선정이 끝난 주의 게시를 지금 결정하고 채널에 보냄. 날짜를 빼면 이번 주
 			/resend <선정 ID> - 실패한 채널 게시를 다시 보냄
 			/revoke <리포트 ID> <사유> - 리포트 링크를 영구히 막음
-			/confirm <코드> - 위 다섯 명령을 실행(요청한 관리자만, 5분 안, 한 번)
+			/quote - 랜덤으로 고른 명언을 미리 보고 채널에 보냄
+			/confirm <코드> - 위 여섯 명령을 실행(요청한 관리자만, 5분 안, 한 번)
 			/help - 이 안내
 			날짜는 2026-12-27처럼 씁니다.""";
 
@@ -130,6 +133,15 @@ final class AdminReplies {
 			};
 		}
 		return notDone(answer, "재게시", "재게시하지 못했습니다", "채널을");
+	}
+
+	static String quoted(TelegramClient.Result result) {
+		return switch (result) {
+			case TelegramClient.Posted posted -> "명언을 채널에 올렸습니다.";
+			case TelegramClient.Lost lost -> "게시 여부를 알 수 없습니다. 채널을 확인하기 전에는 다시 보내지 마세요.";
+			case TelegramClient.Rejected rejected -> "텔레그램이 거절해(HTTP " + rejected.httpStatus() + ") 채널에 올라가지 않았습니다.";
+			case TelegramClient.Retry retry -> "텔레그램이 잠시 뒤 다시 보내라고 해 채널에 올라가지 않았습니다.";
+		};
 	}
 
 	static String revoked(AdminApi.Answer answer) {
