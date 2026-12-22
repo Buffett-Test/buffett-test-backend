@@ -81,9 +81,21 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 - **기록(V3 `admin_update`)**: `update_id`·받은 시각·결과(`ACCEPTED` 처리, `IGNORED` 무시, `STALE` 오래됨)만 남기고, 글 내용과 보낸 사람은 남기지 않는다. 수정·삭제·`TRUNCATE` 불가.
 - **텔레그램 오류**: `409`(다른 폴러나 웹훅이 있음)는 30초, 그 밖의 `4xx`(토큰 오류 등)는 5분, `429`·`5xx`·타임아웃은 5초 또는 `retry_after`만큼 기다린 뒤 다시 폴링한다. 봇 토큰은 로그에 남기지 않는다.
 
+## 패키지
+
+| 패키지 | 하는 일 |
+|---|---|
+| `notification` | 앱, 공용 오류(`RequestRejected`·`ApiErrors`), 고지 문구(`Notice`) |
+| `notification.publication` | 채널 게시·재게시 API와 기록 |
+| `notification.alert` | 관리자 알림 API(`/v1/admin-alerts`)와 발송 |
+| `notification.adminbot` | 관리자 채팅 명령(`AdminBot` 명령 해석·확인 절차, `AdminReplies` 답장 문구) |
+| `notification.telegram` | 텔레그램 Bot API |
+
+의존은 `publication → alert → telegram`, `adminbot → telegram`, 모두 → `notification` 한 방향이다.
+
 ## 검증 진입점
 
-Backend 루트에서 `.\gradlew.bat :notification-service:test :notification-service:bootJar`를 사용한다. 텔레그램은 테스트 대역(루프백 HTTP 서버, Mockito)이며 실제 채널로 보내지 않는다. DB 테스트(`PublicationServicePostgresTest`)는 평가 서비스와 같은 격리 DB `buffett_b02_test`와 `B02_TEST_JDBC_*`를 쓴다(준비 방법은 `evaluation-service/README.md`의 "PostgreSQL 이력 테스트 준비"). 환경 변수가 없으면 건너뛴다. `build/test-results/test/TEST-com.buffetttest.notification.PublicationServicePostgresTest.xml`의 `tests="17" skipped="0" failures="0"`로 실행 여부를 확인한다.
+Backend 루트에서 `.\gradlew.bat :notification-service:test :notification-service:bootJar`를 사용한다. 텔레그램은 테스트 대역(루프백 HTTP 서버, Mockito)이며 실제 채널로 보내지 않는다. DB 테스트(`PublicationServicePostgresTest`)는 평가 서비스와 같은 격리 DB `buffett_b02_test`와 `B02_TEST_JDBC_*`를 쓴다(준비 방법은 `evaluation-service/README.md`의 "PostgreSQL 이력 테스트 준비"). 환경 변수가 없으면 건너뛴다. `build/test-results/test/TEST-com.buffetttest.notification.publication.PublicationServicePostgresTest.xml`의 `tests="17" skipped="0" failures="0"`로 실행 여부를 확인한다.
 
 ### 검증 (2026-12-13, 기준 ed5f78d + 작업 트리)
 
@@ -116,6 +128,12 @@ Backend 루트에서 `.\gradlew.bat :notification-service:test :notification-ser
 - `PublicationMessageTest` 2건 추가(총 13건): `EVALUATION_FINISHED` 문구와 안내(수동·정기, 게시 가능·불가), 필수 필드 없음·사유 있음은 `400`.
 - `AdminBotPostgresTest` 1건 추가·1건 보강: V1–V4 순서 적용, `EVALUATE`·`PUBLISH` 코드의 1회 사용, 그 밖의 명령은 제약 위반.
 - 실행: 일회용 PostgreSQL 19로 두 모듈 `test`·`bootJar --rerun-tasks` 종료 코드 0. 알림 서비스 101건 통과(실패 0, 스킵 0), 평가 서비스 221건 통과(실패 0, 스킵 5: `*LiveTest`). 실제 텔레그램·실 모델은 부르지 않았다.
+
+### 검증: 패키지 분리 (2026-12-22, 기준 bd83e23 + 작업 트리)
+
+- 한 패키지에 있던 17개 클래스를 위 표대로 나눴다. 동작 변경은 없다. 다만 읽을 수 없는 관리자 알림 본문의 오류 코드가 `INVALID_PUBLICATION`에서 `INVALID_ALERT`로 바뀌었다(관리자 알림 API가 게시 컨트롤러에서 떨어져 나오면서).
+- `PublicationRejected` → `RequestRejected`(관리자 알림 오류도 같이 쓴다), 오류 응답은 `ApiErrors` 하나에서 만든다. 관리자 알림 테스트는 `PublicationMessageTest`·`PublicationControllerTest`에서 `AdminAlertsTest`·`AdminAlertControllerTest`로 옮겼다.
+- 실행: 일회용 PostgreSQL 19로 `:notification-service:test` 105건 통과(실패 0, 스킵 0). 1건은 읽을 수 없는 관리자 알림 본문의 `400 INVALID_ALERT`.
 
 ### 남은 점
 
