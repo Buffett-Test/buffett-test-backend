@@ -113,4 +113,15 @@ class AdminApiTest {
 		assertInstanceOf(AdminApi.NoAnswer.class, api().resend("SEL-1", false));
 		assertEquals(1, requests.size());
 	}
+
+	@Test
+	void evaluateWaitsLongerThanTheOtherCallsForItsScreening() {
+		String url = "http://127.0.0.1:" + server.getAddress().getPort();
+		AdminApi api = new AdminApi(url, url, Duration.ofSeconds(1), Duration.ofSeconds(5));
+		LocalDate sunday = LocalDate.parse("2026-12-20");
+		delayMillis = 2000;
+
+		assertInstanceOf(AdminApi.Ok.class, api.evaluate(sunday));
+		assertInstanceOf(AdminApi.NoAnswer.class, api.status(sunday));
+	}
 }

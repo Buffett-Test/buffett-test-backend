@@ -286,7 +286,7 @@ class AdminBotTest {
 		when(api.recover(SUNDAY)).thenReturn(new AdminApi.NoAnswer());
 		String reply = say("/confirm " + code(say("/recover")));
 
-		assertEquals("재평가를 시작하지 못했습니다: 응답을 받지 못해 결과를 알 수 없습니다. /status로 확인하기 전에는 다시 요청하지 마세요.", reply);
+		assertEquals("재평가 요청을 보냈지만 응답을 받지 못했습니다. 이미 실행됐을 수 있습니다. /status 2026-12-20 로 확인하기 전에는 다시 요청하지 마세요.", reply);
 		verify(api, times(1)).recover(SUNDAY);
 
 		when(api.recover(SUNDAY)).thenReturn(new AdminApi.Failed(409, "RECOVERY_RUNNING"));
@@ -294,6 +294,16 @@ class AdminBotTest {
 		when(api.recover(SUNDAY)).thenReturn(new AdminApi.NotSent());
 		assertEquals("재평가를 시작하지 못했습니다: 서비스에 연결하지 못했습니다. 실행되지 않았습니다.", say("/confirm " + code(say("/recover"))));
 		verify(api, times(3)).recover(SUNDAY);
+	}
+
+	@Test
+	void anUnansweredEvaluateIsNotCalledAFailureAndPointsToItsWeek() {
+		when(api.status(SUNDAY)).thenReturn(new AdminApi.Failed(404, "BATCH_NOT_FOUND"));
+		when(api.evaluate(SUNDAY)).thenReturn(new AdminApi.NoAnswer());
+		String reply = say("/confirm " + code(say("/evaluate 2026-12-20")));
+
+		assertEquals("평가 요청을 보냈지만 응답을 받지 못했습니다. 이미 실행됐을 수 있습니다. /status 2026-12-20 로 확인하기 전에는 다시 요청하지 마세요.", reply);
+		verify(api, times(1)).evaluate(SUNDAY);
 	}
 
 	// --- /resend ---
