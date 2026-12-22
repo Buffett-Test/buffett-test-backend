@@ -304,15 +304,15 @@ class AdminBot implements AdminCommands {
 				+ confirmLine(code);
 	}
 
-	private static String evaluated(AdminApi.Answer answer) {
+	private static String evaluated(String sunday, AdminApi.Answer answer) {
 		if (answer instanceof AdminApi.Ok ok) {
 			return "평가를 시작했습니다: " + ok.body().get("batchId") + " · 대상 " + ok.body().get("companies") + "곳 · 가격일 "
 					+ ok.body().get("priceDate") + "\n끝나면 EVALUATION_FINISHED(실패하면 EVALUATION_FAILED)로 알립니다.";
 		}
-		return failure(answer, "평가를 시작하지 못했습니다");
+		return notDone(answer, "평가", "평가를 시작하지 못했습니다", "/status " + sunday + " 로");
 	}
 
-	private static String published(AdminApi.Answer answer) {
+	private static String published(String sunday, AdminApi.Answer answer) {
 		if (answer instanceof AdminApi.Ok ok) {
 			Map<String, Object> body = ok.body();
 			String head = "게시를 결정했습니다: " + body.get("batchId") + " · " + body.get("decision")
@@ -326,7 +326,7 @@ class AdminBot implements AdminCommands {
 			}
 			return head + "\n알림 서비스가 채널에 게시합니다. 끝나면 PUBLISHED(실패하면 TELEGRAM_FAILED·TELEGRAM_UNKNOWN)로 알립니다.";
 		}
-		return failure(answer, "게시를 결정하지 못했습니다");
+		return notDone(answer, "게시", "게시를 결정하지 못했습니다", "/status " + sunday + " 로");
 	}
 
 	// --- /resend ---
@@ -378,20 +378,20 @@ class AdminBot implements AdminCommands {
 		}
 		AdminConfirmations.Pending pending = ((AdminConfirmations.Granted) use).pending();
 		return switch (pending.command()) {
-			case RECOVER -> recovered(api.recover(LocalDate.parse(pending.target())));
-			case EVALUATE -> evaluated(api.evaluate(LocalDate.parse(pending.target())));
-			case PUBLISH -> published(api.publish(LocalDate.parse(pending.target())));
+			case RECOVER -> recovered(pending.target(), api.recover(LocalDate.parse(pending.target())));
+			case EVALUATE -> evaluated(pending.target(), api.evaluate(LocalDate.parse(pending.target())));
+			case PUBLISH -> published(pending.target(), api.publish(LocalDate.parse(pending.target())));
 			case RESEND -> resent(pending.target(), api.resend(pending.target(), pending.confirmedNotPosted()));
 			case REVOKE -> revoked(api.revoke(pending.target(), pending.reason()));
 		};
 	}
 
-	private static String recovered(AdminApi.Answer answer) {
+	private static String recovered(String sunday, AdminApi.Answer answer) {
 		if (answer instanceof AdminApi.Ok ok) {
 			return "재평가를 시작했습니다: " + ok.body().get("batchId") + "\n다시 평가: " + list(ok.body().get("retrying"))
 					+ "\n결과 대기: " + list(ok.body().get("waiting")) + "\n끝나면 관리자 알림으로 결과를 알립니다.";
 		}
-		return failure(answer, "재평가를 시작하지 못했습니다");
+		return notDone(answer, "재평가", "재평가를 시작하지 못했습니다", "/status " + sunday + " 로");
 	}
 
 	private static String resent(String selectionId, AdminApi.Answer answer) {
@@ -405,7 +405,7 @@ class AdminBot implements AdminCommands {
 						+ ok.body().get("errorCode") + "). 채널을 확인하기 전에는 다시 보내지 마세요.";
 			};
 		}
-		return failure(answer, "재게시하지 못했습니다");
+		return notDone(answer, "재게시", "재게시하지 못했습니다", "채널을");
 	}
 
 	private static String revoked(AdminApi.Answer answer) {
@@ -413,7 +413,7 @@ class AdminBot implements AdminCommands {
 			return "리포트를 폐기했습니다: " + ok.body().get("reportId") + " (" + ok.body().get("selectionId") + ") "
 					+ time(ok.body().get("revokedAt"));
 		}
-		return failure(answer, "리포트를 폐기하지 못했습니다");
+		return notDone(answer, "폐기", "리포트를 폐기하지 못했습니다", "/status로");
 	}
 
 	// --- shared ---
@@ -425,6 +425,18 @@ class AdminBot implements AdminCommands {
 	private String confirmLine(String code) {
 		String until = now().plus(confirmTtl).atZoneSameInstant(KST).format(DateTimeFormatter.ofPattern("HH:mm"));
 		return until + "(KST)까지 /confirm " + code + " 를 보내면 실행합니다. 코드는 한 번만 쓸 수 있습니다.";
+	}
+
+	/**
+	 * A command's answer that is not a success. An unanswered command may have run, so it is not called a failure:
+	 * the admin checks first ({@code check} is what to check, with its particle).
+	 */
+	private static String notDone(AdminApi.Answer answer, String request, String what, String check) {
+		if (answer instanceof AdminApi.NoAnswer) {
+			return request + " 요청을 보냈지만 응답을 받지 못했습니다. 이미 실행됐을 수 있습니다. " + check
+					+ " 확인하기 전에는 다시 요청하지 마세요.";
+		}
+		return failure(answer, what);
 	}
 
 	/** An API answer that is not a success, in words; an unanswered call is not retried. */
