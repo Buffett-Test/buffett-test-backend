@@ -39,6 +39,24 @@ public final class PriceHistory {
 		return out;
 	}
 
+	/** 그날의 기준가 ÷ 전 거래일 종가. 분할·병합·무상증자·감자 등이 없으면 1 */
+	private static double factor(Day previous, Day day) {
+		return (double) (day.close() - day.change()) / previous.close();
+	}
+
+	/**
+	 * date(yyyyMMdd) 뒤에 보유 주식 수가 달라졌을 만큼 기준가가 바뀐 날(액면분할·병합·무상증자·감자)이 있는지. h는 과거 → 최근 순.
+	 * ponytail: 2% 이하는 소규모 유상증자로 보고 넘긴다. 큰 유상증자도 걸리지만 시세만으로는 무상증자와 나눌 수 없다
+	 */
+	public static boolean sharesChangedAfter(List<Day> h, String date) {
+		for (int i = 1; i < h.size(); i++) {
+			if (h.get(i).date().compareTo(date) > 0 && Math.abs(factor(h.get(i - 1), h.get(i)) - 1) > 0.02) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/** 소수 6자리 반올림. 스냅샷 해시 규칙대로 지수 표기(3E+1) 없이 끝자리 0만 뗀다 */
 	public static BigDecimal ratio(double v) {
 		BigDecimal b = BigDecimal.valueOf(v).setScale(6, RoundingMode.HALF_UP).stripTrailingZeros();
@@ -56,10 +74,9 @@ public final class PriceHistory {
 
 		List<Map<String, Object>> adjustments = new ArrayList<>();
 		for (int i = 1; i < h.size(); i++) {
-			Day d = h.get(i);
-			double factor = (double) (d.close() - d.change()) / h.get(i - 1).close();
+			double factor = factor(h.get(i - 1), h.get(i));
 			if (Math.abs(factor - 1) > 0.001) {
-				adjustments.add(Map.of("date", LocalDate.parse(d.date(), YMD).toString(), "factor", ratio(factor)));
+				adjustments.add(Map.of("date", LocalDate.parse(h.get(i).date(), YMD).toString(), "factor", ratio(factor)));
 			}
 		}
 
