@@ -27,7 +27,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 스냅샷 선택 절 sectorOutlook(E19). 내부 전용(Gateway 미노출). 국내 기사는 약관상 AI 입력으로 쓸 수 없어 정부 기록·공시·공식
- * 통계만 쓴다. 응답을 받은 시각을 가용 확인 시각(ARCHIVED_RESPONSE)으로 쓴다. 출처 하나가 실패해도 나머지로 만든다(결정 기록 38·39절)
+ * 통계만 쓴다. 가용 시각은 받은 시각이 아니라 자료가 공개된 시각(SOURCE_RECORD, 결정 기록 53절)이다. 출처 하나가 실패해도 나머지로 만든다(결정 기록 38·39절)
  */
 @Service
 public class SectorOutlookService {
@@ -56,7 +56,7 @@ public class SectorOutlookService {
 		return collected.document(sector, w);
 	}
 
-	/** 토요일 09:00 마감 전에 받아 두어 가용 확인 시각이 asOf 앞에 오게 한다 */
+	/** 마감 전에 받아 둔다. 국방부 RSS는 최근 기사만 주어 늦게 받으면 빠지는 기사가 생긴다 */
 	@Scheduled(cron = "0 30 8 * * SAT", zone = "Asia/Seoul")
 	void warm() {
 		OffsetDateTime asOf = OffsetDateTime.of(LocalDate.now(KST), LocalTime.of(9, 0), KST);
@@ -80,8 +80,8 @@ public class SectorOutlookService {
 				}
 				String id = "S" + (sources.size() + 1);
 				sources.add(obj("sourceId", id, "kind", query.kind(), "versionId", query.kind().toLowerCase() + "-" + sha256(raw.body()).substring(0, 16),
-						"url", query.call().publicUrl(), "availability", obj("availableBy", raw.fetchedAt().atZoneSameInstant(KST).format(SECONDS),
-								"method", "ARCHIVED_RESPONSE", "recordRef", "records/outlook/" + sha256(query.call().request()).substring(0, 16))));
+						"url", query.call().publicUrl(), "availability", obj("availableBy", query.availableBy(got),
+								"method", "SOURCE_RECORD", "recordRef", "records/outlook/" + sha256(query.call().request()).substring(0, 16))));
 				got.forEach(it -> it.put("sourceId", id));
 				items.addAll(got);
 			} catch (RuntimeException ex) {
