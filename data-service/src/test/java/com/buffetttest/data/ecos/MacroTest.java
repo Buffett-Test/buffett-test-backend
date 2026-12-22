@@ -62,4 +62,34 @@ class MacroTest {
 				Map.of("key", "GDP_QOQ", "name", "GDP 성장률(실질, 계절조정 전기비)", "unit", "RATIO", "points", List.of())),
 				series);
 	}
+
+	static Macro.Series series(String key) {
+		return Macro.SERIES.stream().filter(s -> s.key().equals(key)).findFirst().orElseThrow();
+	}
+
+	/** 66번 이슈 기준: 받은 시각이 아니라 공개된 시각 */
+	@Test
+	void 가용_시각은_지표마다_공개되는_날이다() {
+		assertEquals("2026-12-19T00:00:00+09:00", Macro.availableBy(series("KTB_3Y"), "20261218"));
+		assertEquals("2026-12-19T00:00:00+09:00", Macro.availableBy(series("USD_KRW"), "20261218"));
+		assertEquals("2026-12-01T00:00:00+09:00", Macro.availableBy(series("BASE_RATE"), "202611"));
+		assertEquals("2026-12-07T00:00:00+09:00", Macro.availableBy(series("CPI"), "202611"));
+		assertEquals("2027-02-01T00:00:00+09:00", Macro.availableBy(series("GDP_QOQ"), "2026Q4"));
+		assertEquals("2026-11-01T00:00:00+09:00", Macro.availableBy(series("GDP_QOQ"), "2026Q3"));
+	}
+
+	@Test
+	void 마감_뒤에_받아_아직_공개_전인_값이_있어도_공개된_최신_값을_쓴다() {
+		Map<String, List<Map<String, String>>> got = Map.of(
+				"BASE_RATE", List.of(row("202611", "3.25"), row("202612", "3")),
+				"CPI", List.of(row("202511", "100"), row("202512", "100"), row("202611", "102"), row("202612", "109")),
+				"GDP_QOQ", List.of(row("2026Q3", "1.1"), row("2026Q4", "9")));
+		// 2027-01-02(토) 마감: 12월 물가(1/7)와 4분기 성장률(2/1)은 아직 공개 전
+		assertEquals(List.of("2026-12", "2026-11", "2026Q3"),
+				Macro.items(got, LocalDate.of(2027, 1, 2)).stream().map(it -> it.get("period")).toList());
+		assertEquals(List.of("2026-12", "2026-12", "2026Q3"),
+				Macro.items(got, LocalDate.of(2027, 1, 7)).stream().map(it -> it.get("period")).toList());
+		assertEquals(List.of("2026-12", "2026-12", "2026Q4"),
+				Macro.items(got, LocalDate.of(2027, 2, 1)).stream().map(it -> it.get("period")).toList());
+	}
 }

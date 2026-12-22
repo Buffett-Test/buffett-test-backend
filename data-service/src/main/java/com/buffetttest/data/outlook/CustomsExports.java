@@ -38,7 +38,7 @@ final class CustomsExports implements OutlookSource {
 			LocalDate to = LocalDate.parse(w.to());
 			String end = to.toString().substring(0, 7).replace("-", ""), start = to.minusYears(1).toString().substring(0, 7).replace("-", "");
 			out.add(new OutlookQuery("KR_CUSTOMS_EXPORT", portal.call("/1220000/prlstMmUtPrviExpAcrs/getPrlstMmUtPrviExpAcrs",
-					"&strtYymm=" + start + "&endYymm=" + end + "&asOf=" + w.to()), body -> tenDayExports(body, sector.tenDayExports(), w)));
+					"&strtYymm=" + start + "&endYymm=" + end + "&asOf=" + w.to()), body -> tenDayExports(body, sector.tenDayExports(), w), 3)); // 구간 끝+2일 공개로 보고 다음 날부터 쓴다
 		}
 		String month = hsMonth(w), lastYear = String.valueOf(Integer.parseInt(month) - 100);
 		// 조회 기간이 1년 이내라 그 달과 전년 같은 달을 따로 받는다. 전년 응답은 출처에 넣지 않고 비교에만 쓴다

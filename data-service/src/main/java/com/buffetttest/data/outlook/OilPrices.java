@@ -34,7 +34,7 @@ final class OilPrices implements OutlookSource {
 				+ "&facets%5Bseries%5D%5B%5D=RWTC&facets%5Bseries%5D%5B%5D=RBRTE&sort%5B0%5D%5Bcolumn%5D=period&sort%5B0%5D%5Bdirection%5D=desc"
 				+ "&length=10&end=" + w.to();
 		return List.of(new OutlookQuery("EIA_PRICE", OutlookCall.of(request).url(request + "&api_key=" + key),
-				body -> oil(json.readTree(body), w)));
+				body -> oil(json.readTree(body), w), 8)); // 기간의 끝(금)에서 다음 주 수요일 공개, 토요일부터 쓴다
 	}
 
 	/** EIA 주간 현물가. 계열마다 asOf 전 최신 주와 전주 대비 변화율 */

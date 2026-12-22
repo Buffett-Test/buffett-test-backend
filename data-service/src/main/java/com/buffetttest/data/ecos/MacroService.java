@@ -28,8 +28,8 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * 스냅샷 선택 절 macroIndicators(E18). ECOS 응답은 ecos_raw에 남기고, 받은 시각을 가용 확인 시각(ARCHIVED_RESPONSE)으로 쓴다.
- * 받은 시각이 asOf 뒤면 STRICT에서 가용성을 확인할 수 없으므로 평가 서비스가 핵심 근거에서 뺀다.
+ * 스냅샷 선택 절 macroIndicators(E18). ECOS 응답은 ecos_raw에 남기고, 가용 시각은 받은 시각이 아니라
+ * 그 관측이 공개된 시각(SOURCE_RECORD)이다. 마감까지 공개된 값만 고르므로 마감 뒤에 받아도 결과가 같다(결정 기록 53절).
  */
 @Service
 public class MacroService {
@@ -61,10 +61,14 @@ public class MacroService {
 		for (Macro.Series s : Macro.SERIES) {
 			Raw raw = fetch(s, day);
 			got.put(s.key(), rows(raw));
+			List<Map<String, String>> released = Macro.released(s, got.get(s.key()), day);
+			if (released.isEmpty()) {
+				continue;
+			}
 			String hash = sha256(raw.body().toString()).substring(0, 16);
 			sources.add(obj("sourceId", "S" + (sources.size() + 1), "kind", "ECOS", "versionId", "ecos-" + s.stat() + "-" + hash,
-					"series", s.name(), "availability", obj("availableBy", raw.fetchedAt().atZoneSameInstant(KST).format(SECONDS),
-							"method", "ARCHIVED_RESPONSE", "recordRef", "records/ecos/" + raw.request())));
+					"series", s.name(), "availability", obj("availableBy", Macro.availableBy(s, released.getLast().get("TIME")),
+							"method", "SOURCE_RECORD", "recordRef", "records/ecos/" + raw.request())));
 		}
 		List<Map<String, Object>> items = Macro.items(got, day);
 		// 항목마다 해당 시리즈 출처
@@ -86,7 +90,7 @@ public class MacroService {
 	}
 
 	/** 기준일까지의 관측 구간을 받는다. 같은 요청은 다시 부르지 않는다 */
-	private Raw fetch(Macro.Series s, LocalDate day) throws InterruptedException {
+	Raw fetch(Macro.Series s, LocalDate day) throws InterruptedException {
 		return fetch(s, day, switch (s.cycle()) {
 			case "D" -> day.minusDays(30);
 			case "M" -> day.minusMonths(15);
@@ -122,7 +126,8 @@ public class MacroService {
 		return rows;
 	}
 
-	private Raw fetch(Macro.Series s, LocalDate day, LocalDate start) throws InterruptedException {
+	/** 응답을 보관하는 이름. 월·분기는 구간 글자가 한 달·한 해 동안 같아 기준일을 붙여야 새로 공개된 값을 받는다 */
+	static String request(Macro.Series s, LocalDate day, LocalDate start) {
 		DateTimeFormatter f = switch (s.cycle()) {
 			case "D" -> DateTimeFormatter.BASIC_ISO_DATE;
 			case "M" -> DateTimeFormatter.ofPattern("yyyyMM");
@@ -130,7 +135,12 @@ public class MacroService {
 		};
 		String from = f == null ? start.getYear() + "Q1" : start.format(f);
 		String to = f == null ? day.getYear() + "Q4" : day.format(f);
-		String request = String.join("/", s.stat(), s.cycle(), from, to, s.item());
+		String path = String.join("/", s.stat(), s.cycle(), from, to, s.item());
+		return s.cycle().equals("D") ? path : path + "?asOf=" + day;
+	}
+
+	private Raw fetch(Macro.Series s, LocalDate day, LocalDate start) throws InterruptedException {
+		String request = request(s, day, start);
 		Raw saved = jdbc.sql("SELECT body::text, fetched_at FROM ecos_raw WHERE request = ?").param(request)
 				.query((rs, i) -> new Raw(request, json.readTree(rs.getString(1)), rs.getObject(2, OffsetDateTime.class))).optional().orElse(null);
 		if (saved != null) {
@@ -152,7 +162,8 @@ public class MacroService {
 
 	String get(String request) {
 		try {
-			return http.get().uri(java.net.URI.create(url + "/StatisticSearch/" + key + "/json/kr/1/1000/" + request)).retrieve().body(String.class);
+			String path = request.split("\\?")[0]; // 기준일은 보관용이라 주소에는 넣지 않는다
+			return http.get().uri(java.net.URI.create(url + "/StatisticSearch/" + key + "/json/kr/1/1000/" + path)).retrieve().body(String.class);
 		} catch (ResourceAccessException ex) {
 			// 원래 메시지에는 주소가 들어 있고 주소 경로에 인증키가 있다. 로그에 남지 않게 요청만 적는다
 			throw new ResponseStatusException(BAD_GATEWAY, "ECOS 연결 실패 " + request);
