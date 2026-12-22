@@ -15,6 +15,10 @@ class IndustryTest {
 		assertEquals("BANK_INSURANCE", Industry.companyType("64992", "(주)KB금융지주", "105560"));
 		assertEquals("BANK_INSURANCE", Industry.companyType("64992", "메리츠금융지주(주)", "138040"));
 		assertEquals("CAPITAL_MARKETS", Industry.companyType("64992", "한국금융지주(주)", "071050"));
+		// 키움증권을 연결해 금융사업이 매출의 대부분인 두 곳. 본체 업종코드는 정보서비스·도매다
+		assertEquals("CAPITAL_MARKETS", Industry.companyType("631", "(주)다우기술", "023590"));
+		assertEquals("CAPITAL_MARKETS", Industry.companyType("46510", "(주)다우데이타", "032190"));
+		assertEquals("GENERAL", Industry.companyType("631", "다른 정보서비스", "000001"));
 	}
 
 	@Test

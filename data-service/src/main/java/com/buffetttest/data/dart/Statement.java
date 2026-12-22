@@ -21,10 +21,12 @@ public record Statement(List<Map<String, String>> rows, boolean separate) {
 		this(rows, false);
 	}
 
-	// 차입금·사채 계정 합(이름 규칙)
-	private static final Pattern BORROWING = Pattern.compile(
-			"(단기|장기|유동성장기)?차입(금|부채)|(유동성)?사채|유동성장기부채|전환사채|교환사채|신주인수권부사채");
+	// 차입금·사채 계정(이름 규칙). 회사마다 유동·비유동·묶음 표기가 달라 이름 전체가 아니라 들어 있는 말로 찾는다
+	private static final Pattern BORROWING = Pattern.compile("차입|(?<!공)사채|유동성장기(부채|채무|유동화채무)");
+	private static final Pattern BORROWING_ADJUSTMENT = Pattern.compile("조정|할인|할증");
 	private static final Set<String> PARENT_NAMES = Set.of("차입금", "차입부채", "사채");
+	/** 차입금이 섞여 있을 수 있는 이름. 묶인 금액에서 차입금만 가르려면 주석이 필요해서, 이것만 있으면 무차입으로 보지 않는다 */
+	private static final Pattern MAY_INCLUDE_BORROWING = Pattern.compile("(?<!비|파생)금융(상품)?부채|예수부채");
 
 	/** 그 기간 재무제표. 연결이 없으면 별도로 대체하고, 기준일 뒤 정정본이면 비운다. 둘 다 issues에 남긴다 */
 	public static Statement load(DartClient dart, String corp, String fs, Period period, String baseDate, List<Map<String, Object>> issues) {
@@ -73,13 +75,19 @@ public record Statement(List<Map<String, String>> rows, boolean separate) {
 				for (Map<String, String> r : rows) {
 					Long v = num(r.get(field));
 					if (a.sj().contains(r.get("sj_div")) && v != null
-							&& r.getOrDefault(key.getKey(), "").replace(" ", "").equals(want.replace(" ", ""))) {
+							&& r.getOrDefault(key.getKey(), "").replace(" ", "").equals(want.replace(" ", ""))
+							&& !revenueTaggedAsProfit(a, r)) {
 						return v;
 					}
 				}
 			}
 		}
 		return null;
+	}
+
+	/** 매출 행에 영업이익 코드를 잘못 붙인 보고서가 있다(롯데렌탈 2022년) */
+	private static boolean revenueTaggedAsProfit(Account a, Map<String, String> row) {
+		return a == Account.OP && Account.REVENUE.names().contains(row.getOrDefault("account_nm", "").replace(" ", ""));
 	}
 
 	/**
@@ -106,15 +114,20 @@ public record Statement(List<Map<String, String>> rows, boolean separate) {
 	/**
 	 * 차입금 행 합. 접두어 없는 이름(차입금·차입부채·사채)의 행이 바로 아래 이어지는 차입금 행들의 합과 같으면 상위 합계로 보고 뺀다
 	 * (예: 미래에셋생명 차입부채 아래 사채). 단기·장기·유동성 행은 금액이 우연히 같을 수 있어 상위로 보지 않는다.
+	 * 부채총계는 있는데 차입금이 들어 있을 만한 행이 하나도 없으면 무차입이라 0이고, 금융부채로만 묶여 있으면 값 없음(null)이다.
 	 * ponytail: 금액 일치로 상하위를 추정. 하위 행 일부가 이름 규칙에 안 걸리는 회사는 여전히 이중 합산될 수 있다
 	 */
 	public Long borrowings(String field) {
 		List<Long> vals = new ArrayList<>(); // 이어지는 차입금 행 묶음. 차입금이 아닌 행이 끼면 null로 끊는다
 		List<Boolean> generic = new ArrayList<>();
+		boolean unclear = false;
 		for (Map<String, String> r : rows) {
 			Long v = num(r.get(field));
 			String nm = r.getOrDefault("account_nm", "").replace(" ", "");
-			vals.add("BS".equals(r.get("sj_div")) && v != null && BORROWING.matcher(nm).matches() ? v : null);
+			boolean balance = "BS".equals(r.get("sj_div")) && v != null;
+			boolean named = balance && BORROWING.matcher(nm).find();
+			unclear |= named || balance && MAY_INCLUDE_BORROWING.matcher(nm).find();
+			vals.add(named && !BORROWING_ADJUSTMENT.matcher(nm).find() ? v : null);
 			generic.add(PARENT_NAMES.contains(nm));
 		}
 		Long sum = null;
@@ -133,7 +146,7 @@ public record Statement(List<Map<String, String>> rows, boolean separate) {
 				sum = (sum == null ? 0 : sum) + v;
 			}
 		}
-		return sum;
+		return sum == null && !unclear && pick(Account.DEBT, field) != null ? Long.valueOf(0) : sum;
 	}
 
 	/** 현금흐름표 이자의 지급(영업·재무 분류 합, 절댓값) */
