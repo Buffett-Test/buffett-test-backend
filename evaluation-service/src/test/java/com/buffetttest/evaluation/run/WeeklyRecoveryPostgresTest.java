@@ -7,6 +7,7 @@ import static com.buffetttest.evaluation.Fixtures.ref;
 import static com.buffetttest.evaluation.Fixtures.result;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -102,8 +103,8 @@ class WeeklyRecoveryPostgresTest {
 	private void firstRun() {
 		store.stageWeeklyPlan(new WeeklyEvaluationPlan(BATCH, WINDOW, PRICE_DATE, List.of(SAMSUNG, KB)));
 		store.claimWeeklyPlan(WINDOW, WINDOW.evaluationAt()).orElseThrow();
-		when(clients.submitSmall(eq(BATCH), eq(SAMSUNG), anyString(), eq(SNAPSHOT_ID), anyMap())).thenReturn("JOB-S");
-		when(clients.submitSmall(eq(BATCH), eq(KB), anyString(), eq(KB_SNAPSHOT), anyMap())).thenReturn("JOB-K");
+		when(clients.submitSmall(eq(BATCH), eq(SAMSUNG), anyString(), eq(SNAPSHOT_ID), anyMap(), any())).thenReturn("JOB-S");
+		when(clients.submitSmall(eq(BATCH), eq(KB), anyString(), eq(KB_SNAPSHOT), anyMap(), any())).thenReturn("JOB-K");
 		Map<String, SmallSubmission> submissions = runner.startSmallBatch(BATCH, Map.of(SAMSUNG, SNAPSHOT_ID, KB, KB_SNAPSHOT));
 		when(clients.getJob("JOB-S")).thenReturn(ProcessorJob.of(Map.of("jobId", "JOB-S", "status", "FAILED",
 				"error", Map.of("code", "LLM_UNAVAILABLE", "message", "fixture"))));
@@ -119,7 +120,7 @@ class WeeklyRecoveryPostgresTest {
 	@Test
 	void theFailedCompanyIsEvaluatedAgainAndTheWeekSelectedAgainInTheSameBatchKeepingEveryEarlierAttempt() {
 		String failedEvaluation = store.smallTarget(BATCH.batchId(), SAMSUNG).evaluationId();
-		when(clients.submitSmall(eq(BATCH), eq(SAMSUNG), anyString(), eq(SNAPSHOT_ID), anyMap())).thenReturn("JOB-S2");
+		when(clients.submitSmall(eq(BATCH), eq(SAMSUNG), anyString(), eq(SNAPSHOT_ID), anyMap(), any())).thenReturn("JOB-S2");
 		when(clients.getJob("JOB-S2")).thenAnswer(call -> ProcessorJob.of(completed("JOB-S2", SAMSUNG)));
 		when(clients.submitSelection(anyMap())).thenReturn("JOB-L2");
 		when(clients.getJob("JOB-L2")).thenReturn(ProcessorJob.of(Map.of("jobId", "JOB-L2", "status", "FAILED",
@@ -154,7 +155,7 @@ class WeeklyRecoveryPostgresTest {
 
 	@Test
 	void aWeekDecidedWhileSmallRanIsNotSelectedAgain() {
-		when(clients.submitSmall(eq(BATCH), eq(SAMSUNG), anyString(), eq(SNAPSHOT_ID), anyMap())).thenAnswer(call -> {
+		when(clients.submitSmall(eq(BATCH), eq(SAMSUNG), anyString(), eq(SNAPSHOT_ID), anyMap(), any())).thenAnswer(call -> {
 			records.insert(new PublicationRecords.Decision(BATCH.batchId(), "HELD", null, "NO_RESULT_BY_CUTOFF", List.of(),
 					null, now.get().atOffset(ZoneOffset.UTC), null, null));
 			return "JOB-S2";

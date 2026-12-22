@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
@@ -20,6 +21,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -69,13 +71,13 @@ class WeeklyEvaluationRunnerTest {
 		when(clients.getSnapshot("SN-A")).thenReturn(SNAPSHOT);
 		when(store.pinSmall(eq(BATCH_ID), eq("A"), eq("SN-A"), anyString()))
 				.thenReturn(new SmallTarget("SN-A", "EV-pinned", null));
-		when(clients.submitSmall(BATCH, "A", "EV-pinned", "SN-A", SNAPSHOT)).thenReturn("JOB-A");
+		when(clients.submitSmall(BATCH, "A", "EV-pinned", "SN-A", SNAPSHOT, null)).thenReturn("JOB-A");
 
 		assertEquals("JOB-A", runner.startSmall(BATCH, "A", "SN-A"));
 
 		InOrder calls = inOrder(store, clients);
 		calls.verify(store).pinSmall(eq(BATCH_ID), eq("A"), eq("SN-A"), anyString());
-		calls.verify(clients).submitSmall(BATCH, "A", "EV-pinned", "SN-A", SNAPSHOT);
+		calls.verify(clients).submitSmall(BATCH, "A", "EV-pinned", "SN-A", SNAPSHOT, null);
 		calls.verify(store).saveSmallJob("EV-pinned", "JOB-A");
 	}
 
@@ -86,7 +88,7 @@ class WeeklyEvaluationRunnerTest {
 		when(clients.getSnapshot("SN-B")).thenThrow(new IllegalStateException("fixture not found"));
 		when(store.pinSmall(eq(BATCH_ID), eq("A"), eq("SN-A"), anyString()))
 				.thenReturn(new SmallTarget("SN-A", "EV-A", null));
-		when(clients.submitSmall(BATCH, "A", "EV-A", "SN-A", SNAPSHOT)).thenReturn("JOB-A");
+		when(clients.submitSmall(BATCH, "A", "EV-A", "SN-A", SNAPSHOT, null)).thenReturn("JOB-A");
 
 		var outcomes = runner.startSmallBatch(BATCH, Map.of("A", "SN-A", "B", "SN-B"));
 
@@ -114,7 +116,7 @@ class WeeklyEvaluationRunnerTest {
 		when(store.smallTarget(BATCH_ID, "A")).thenReturn(new SmallTarget("SN-A", "EV-old", "JOB-old"));
 		when(clients.getJob("JOB-old")).thenReturn(ProcessorJob.of(Map.of("status", "FAILED", "error", Map.of("code", "LLM_RESULT_LOST"))));
 		when(clients.getSnapshot("SN-A")).thenReturn(SNAPSHOT);
-		when(clients.submitSmall(eq(BATCH), eq("A"), anyString(), eq("SN-A"), eq(SNAPSHOT))).thenReturn("JOB-new");
+		when(clients.submitSmall(eq(BATCH), eq("A"), anyString(), eq("SN-A"), eq(SNAPSHOT), any())).thenReturn("JOB-new");
 
 		assertEquals("JOB-new", runner.recoverSmall(BATCH, "A", "EV-old"));
 
@@ -123,8 +125,24 @@ class WeeklyEvaluationRunnerTest {
 		calls.verify(clients).getJob("JOB-old");
 		calls.verify(store).replaceSmallEvaluation(eq(BATCH_ID), eq("A"), eq("EV-old"), evaluationId.capture());
 		assertNotEquals("EV-old", evaluationId.getValue());
-		calls.verify(clients).submitSmall(BATCH, "A", evaluationId.getValue(), "SN-A", SNAPSHOT);
+		calls.verify(clients).submitSmall(BATCH, "A", evaluationId.getValue(), "SN-A", SNAPSHOT, null);
 		calls.verify(store).saveSmallJob(evaluationId.getValue(), "JOB-new");
+	}
+
+	@Test
+	void theFirstSubmissionAndTheReevaluationSendTheCompanyTypeTheScreeningRecorded() {
+		when(store.requireInputs(BATCH)).thenReturn(PRICE_DATE);
+		when(store.companyType(BATCH_ID, "A")).thenReturn(Optional.of("CYCLICAL"));
+		when(clients.getSnapshot("SN-A")).thenReturn(SNAPSHOT);
+		when(store.pinSmall(eq(BATCH_ID), eq("A"), eq("SN-A"), anyString())).thenReturn(new SmallTarget("SN-A", "EV-1", null));
+		when(store.smallTarget(BATCH_ID, "A")).thenReturn(new SmallTarget("SN-A", "EV-1", "JOB-1"));
+		when(clients.getJob("JOB-1")).thenReturn(ProcessorJob.of(Map.of("status", "FAILED", "error", Map.of("code", "LLM_RESULT_LOST"))));
+		when(clients.submitSmall(any(), anyString(), anyString(), anyString(), any(), any())).thenReturn("JOB-1", "JOB-2");
+
+		runner.startSmall(BATCH, "A", "SN-A");
+		runner.recoverSmall(BATCH, "A", "EV-1");
+
+		verify(clients, times(2)).submitSmall(eq(BATCH), eq("A"), anyString(), eq("SN-A"), eq(SNAPSHOT), eq("CYCLICAL"));
 	}
 
 	@Test

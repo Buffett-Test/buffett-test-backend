@@ -76,7 +76,7 @@ class WeeklyEvaluationFailurePostgresTest {
 		Map<String, Object> unavailable = Map.of("status", "FAILED",
 				"error", Map.of("code", "LLM_UNAVAILABLE", "message", "fixture"));
 		when(clients.getSnapshot(Fixtures.SNAPSHOT_ID)).thenReturn(Fixtures.snapshot("005930"));
-		when(clients.submitSmall(any(), any(), any(), any(), any())).thenReturn("JOB-S1", "JOB-S2");
+		when(clients.submitSmall(any(), any(), any(), any(), any(), any())).thenReturn("JOB-S1", "JOB-S2");
 		when(clients.submitSelection(anyMap())).thenReturn("JOB-L1", "JOB-L2");
 		when(clients.getJob("JOB-S1")).thenReturn(ProcessorJob.of(unavailable));
 		// Running at first, so that the two attempts are recorded at different times.

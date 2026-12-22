@@ -92,7 +92,7 @@ class WeeklyEvaluationRecoveryTest {
 	void aFailedSmallIsEvaluatedAgainOnItsSnapshotBeforeLarge(String code) {
 		when(clients.getJob("JOB-S")).thenReturn(ProcessorJob.of(failed("JOB-S", code)));
 		AtomicReference<Instant> resubmittedAt = new AtomicReference<>();
-		when(clients.submitSmall(eq(BATCH), eq(SAMSUNG), anyString(), eq(SNAPSHOT_ID), anyMap())).thenAnswer(call -> {
+		when(clients.submitSmall(eq(BATCH), eq(SAMSUNG), anyString(), eq(SNAPSHOT_ID), anyMap(), any())).thenAnswer(call -> {
 			resubmittedAt.set(now.get());
 			return "JOB-S2";
 		});
@@ -112,14 +112,14 @@ class WeeklyEvaluationRecoveryTest {
 	@Test
 	void aSecondFailureIsReportedToLargeAndNotRetried() {
 		when(clients.getJob("JOB-S")).thenReturn(ProcessorJob.of(failed("JOB-S", "OUTPUT_INVALID")));
-		when(clients.submitSmall(any(), anyString(), anyString(), anyString(), anyMap())).thenReturn("JOB-S2");
+		when(clients.submitSmall(any(), anyString(), anyString(), anyString(), anyMap(), any())).thenReturn("JOB-S2");
 		when(clients.getJob("JOB-S2")).thenReturn(ProcessorJob.of(failed("JOB-S2", "OUTPUT_INVALID")));
 
 		var entries = select();
 
 		assertEquals(List.of(RunStatus.FAILED, RunStatus.COMPLETED), statuses(entries));
 		assertEquals(targets.get(SAMSUNG).evaluationId(), entries.get(0).expectedEvaluationId());
-		verify(clients, times(1)).submitSmall(any(), anyString(), anyString(), anyString(), anyMap());
+		verify(clients, times(1)).submitSmall(any(), anyString(), anyString(), anyString(), anyMap(), any());
 	}
 
 	@Test
@@ -129,13 +129,13 @@ class WeeklyEvaluationRecoveryTest {
 		assertEquals(List.of(RunStatus.FAILED, RunStatus.COMPLETED), statuses(select()));
 
 		assertEquals(START, now.get(), "nothing to wait for");
-		verify(clients, never()).submitSmall(any(), anyString(), anyString(), anyString(), anyMap());
+		verify(clients, never()).submitSmall(any(), anyString(), anyString(), anyString(), anyMap(), any());
 	}
 
 	@Test
 	void aStuckJobDoesNotUseUpTheTimeToRecoverAnotherCompany() {
 		when(clients.getJob("JOB-S")).thenReturn(ProcessorJob.of(failed("JOB-S", "LLM_UNAVAILABLE")));
-		when(clients.submitSmall(any(), anyString(), anyString(), anyString(), anyMap())).thenReturn("JOB-S2");
+		when(clients.submitSmall(any(), anyString(), anyString(), anyString(), anyMap(), any())).thenReturn("JOB-S2");
 		when(clients.getJob("JOB-S2")).thenAnswer(call -> ProcessorJob.of(completed("JOB-S2", SAMSUNG, targets.get(SAMSUNG).evaluationId(), SNAPSHOT_ID)));
 		// KB finishes only in the second half of the collection time and is still collected.
 		Instant late = CUTOFF.minus(Duration.ofHours(5));
@@ -151,7 +151,7 @@ class WeeklyEvaluationRecoveryTest {
 		when(store.pinSmall(anyString(), anyString(), anyString(), anyString())).thenAnswer(call ->
 				targets.computeIfAbsent(call.getArgument(1), company -> new SmallTarget(call.getArgument(2), call.getArgument(3), null)));
 		List<String> sent = new ArrayList<>();
-		when(clients.submitSmall(any(), anyString(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
+		when(clients.submitSmall(any(), anyString(), anyString(), anyString(), anyMap(), any())).thenAnswer(call -> {
 			sent.add(call.getArgument(2));
 			if (sent.size() == 1) {
 				throw new IllegalStateException("connection reset");
@@ -173,7 +173,7 @@ class WeeklyEvaluationRecoveryTest {
 		List<String> sent = new ArrayList<>();
 		when(clients.getJob("JOB-S")).thenReturn(ProcessorJob.of(failed("JOB-S", "LLM_UNAVAILABLE")));
 		when(store.pinSmall(anyString(), anyString(), anyString(), anyString())).thenAnswer(call -> targets.get(call.<String>getArgument(1)));
-		when(clients.submitSmall(any(), anyString(), anyString(), anyString(), anyMap())).thenAnswer(call -> {
+		when(clients.submitSmall(any(), anyString(), anyString(), anyString(), anyMap(), any())).thenAnswer(call -> {
 			sent.add(call.getArgument(2));
 			if (calls.getAndIncrement() == 0) {
 				throw new IllegalStateException("connection reset");
@@ -191,12 +191,12 @@ class WeeklyEvaluationRecoveryTest {
 	void aCompanyStillWithoutAnAnswerIsNotEvaluatedAndTheOthersGoOn() {
 		when(clients.getJob("JOB-S")).thenReturn(ProcessorJob.of(failed("JOB-S", "LLM_UNAVAILABLE")));
 		when(store.pinSmall(anyString(), anyString(), anyString(), anyString())).thenAnswer(call -> targets.get(call.<String>getArgument(1)));
-		when(clients.submitSmall(any(), anyString(), anyString(), anyString(), anyMap()))
+		when(clients.submitSmall(any(), anyString(), anyString(), anyString(), anyMap(), any()))
 				.thenThrow(new IllegalStateException("connection reset"));
 
 		assertEquals(List.of(RunStatus.NOT_EVALUATED, RunStatus.COMPLETED), statuses(select()));
 
-		verify(clients, times(2)).submitSmall(any(), anyString(), anyString(), anyString(), anyMap());
+		verify(clients, times(2)).submitSmall(any(), anyString(), anyString(), anyString(), anyMap(), any());
 	}
 
 	@Test
@@ -235,7 +235,7 @@ class WeeklyEvaluationRecoveryTest {
 
 		assertEquals(List.of(RunStatus.FAILED, RunStatus.COMPLETED), statuses(select()));
 
-		verify(clients, never()).submitSmall(any(), anyString(), anyString(), anyString(), anyMap());
+		verify(clients, never()).submitSmall(any(), anyString(), anyString(), anyString(), anyMap(), any());
 	}
 
 	@Test

@@ -39,6 +39,19 @@ public record EvaluationBatch(String batchId, OffsetDateTime asOf, List<Conditio
 				"snapshotId", snapshotId, "snapshot", snapshot, "conditions", applicable);
 	}
 
+	/**
+	 * With the company type the screening used, left out when unknown. Nothing else of the screening goes to the model:
+	 * the figures behind its warnings are in the snapshot, and scores and ranks must not sway the evaluation.
+	 */
+	public Map<String, Object> smallRequest(String companyId, String evaluationId, String snapshotId,
+			Map<String, Object> snapshot, String companyType) {
+		Map<String, Object> request = new LinkedHashMap<>(smallRequest(companyId, evaluationId, snapshotId, snapshot));
+		if (companyType != null) {
+			request.put("screeningContext", Map.of("companyType", companyType));
+		}
+		return request;
+	}
+
 	public Map<String, Object> selectionRequest(String selectionId, List<SelectionEntry> entries) {
 		requireText(selectionId, "selectionId");
 		if (entries.isEmpty()) {

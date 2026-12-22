@@ -88,7 +88,7 @@ public class EvaluationClientsTest {
 		Map<String, Object> snapshot = Map.of("schemaVersion", 2, "companyId", "A", "snapshotId", "SN-A",
 				"asOf", AS_OF, "sections", Map.of());
 
-		assertEquals("small-job", clients.submitSmall(batch, "A", "EV-A", "SN-A", snapshot));
+		assertEquals("small-job", clients.submitSmall(batch, "A", "EV-A", "SN-A", snapshot, null));
 
 		JsonNode body = request.get();
 		assertEquals(JSON.valueToTree(snapshot), body.path("snapshot"));
@@ -99,11 +99,28 @@ public class EvaluationClientsTest {
 	}
 
 	@Test
+	void theSmallRequestCarriesTheCompanyTypeAloneAndLeavesItOutWhenUnknown() {
+		stubPost("/v1/small-evaluations", 202, """
+				{"jobId":"small-job"}
+				""");
+		Map<String, Object> snapshot = Map.of("schemaVersion", 2, "companyId", "A", "snapshotId", "SN-A",
+				"asOf", AS_OF, "sections", Map.of());
+
+		clients.submitSmall(batch(List.of()), "A", "EV-A", "SN-A", snapshot, "CYCLICAL");
+		// No flags, score, rank, perspective or last week's candidacy.
+		assertEquals(JSON.readTree("{\"companyType\":\"CYCLICAL\"}"), request.get().path("screeningContext"));
+		assertEquals(7, request.get().size());
+
+		clients.submitSmall(batch(List.of()), "A", "EV-A", "SN-A", snapshot, null);
+		assertEquals(6, request.get().size());
+	}
+
+	@Test
 	void rejectsSmallInputWhenRequestedSnapshotOrCutoffDiffers() {
 		EvaluationBatch batch = batch(List.of());
 		Map<String, Object> snapshot = Map.of("companyId", "A", "snapshotId", "SN-A", "asOf", "2026-12-20T09:00+09:00");
-		assertThrows(IllegalArgumentException.class, () -> clients.submitSmall(batch, "A", "EV-A", "SN-A", snapshot));
-		assertThrows(IllegalArgumentException.class, () -> clients.submitSmall(batch, "A", "EV-A", "SN-other", snapshot));
+		assertThrows(IllegalArgumentException.class, () -> clients.submitSmall(batch, "A", "EV-A", "SN-A", snapshot, null));
+		assertThrows(IllegalArgumentException.class, () -> clients.submitSmall(batch, "A", "EV-A", "SN-other", snapshot, null));
 	}
 
 	@Test

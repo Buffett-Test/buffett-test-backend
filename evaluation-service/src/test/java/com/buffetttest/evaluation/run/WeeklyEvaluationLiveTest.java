@@ -93,7 +93,7 @@ class WeeklyEvaluationLiveTest {
 			assertEquals(row.get(1), result.get("snapshotId"));
 			// Processor returns the existing job for a repeated evaluationId.
 			Map<String, Object> snapshot = clients.getSnapshot(row.get(1));
-			assertEquals(row.get(3), clients.submitSmall(BATCH, row.get(0), row.get(2), row.get(1), snapshot));
+			assertEquals(row.get(3), clients.submitSmall(BATCH, row.get(0), row.get(2), row.get(1), snapshot, null));
 			System.out.printf("B02-03 live Small %s snapshot=%s evaluation=%s job=%s status=%s comparability=%s%n",
 					row.get(0), row.get(1), row.get(2), row.get(3), small.status(),
 					((Map<?, ?>) result.get("comparability")).get("status"));
