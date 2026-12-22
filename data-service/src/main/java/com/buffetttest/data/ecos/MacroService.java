@@ -1,5 +1,6 @@
 package com.buffetttest.data.ecos;
 
+import static com.buffetttest.data.JsonDoc.obj;
 import static org.springframework.http.HttpStatus.BAD_GATEWAY;
 
 import java.math.BigInteger;
@@ -19,6 +20,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -134,7 +136,7 @@ public class MacroService {
 		if (saved != null) {
 			return saved;
 		}
-		String body = http.get().uri(java.net.URI.create(url + "/StatisticSearch/" + key + "/json/kr/1/1000/" + request)).retrieve().body(String.class);
+		String body = get(request);
 		Thread.sleep(150); // 연속 호출 간격
 		JsonNode node = json.readTree(body);
 		if (node.path("StatisticSearch").isMissingNode()) {
@@ -148,12 +150,13 @@ public class MacroService {
 				.query((rs, i) -> new Raw(request, node, rs.getObject(1, OffsetDateTime.class))).single();
 	}
 
-	private static Map<String, Object> obj(Object... kv) {
-		Map<String, Object> m = new LinkedHashMap<>();
-		for (int i = 0; i < kv.length; i += 2) {
-			m.put((String) kv[i], kv[i + 1]);
+	String get(String request) {
+		try {
+			return http.get().uri(java.net.URI.create(url + "/StatisticSearch/" + key + "/json/kr/1/1000/" + request)).retrieve().body(String.class);
+		} catch (ResourceAccessException ex) {
+			// 원래 메시지에는 주소가 들어 있고 주소 경로에 인증키가 있다. 로그에 남지 않게 요청만 적는다
+			throw new ResponseStatusException(BAD_GATEWAY, "ECOS 연결 실패 " + request);
 		}
-		return m;
 	}
 
 	private static String sha256(String s) {
