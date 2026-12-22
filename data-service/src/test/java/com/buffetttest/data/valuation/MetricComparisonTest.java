@@ -1,4 +1,4 @@
-package com.buffetttest.data.dart;
+package com.buffetttest.data.valuation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;

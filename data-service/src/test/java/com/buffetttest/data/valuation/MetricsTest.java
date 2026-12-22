@@ -1,4 +1,4 @@
-package com.buffetttest.data.dart;
+package com.buffetttest.data.valuation;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -10,9 +10,10 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
+import com.buffetttest.data.dart.Reports;
+import com.buffetttest.data.valuation.Metrics.Fin;
+import com.buffetttest.data.valuation.Metrics.Quarter;
 
-import com.buffetttest.data.dart.Metrics.Fin;
-import com.buffetttest.data.dart.Metrics.Quarter;
 
 class MetricsTest {
 

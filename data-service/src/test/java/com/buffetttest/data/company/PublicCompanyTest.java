@@ -1,4 +1,4 @@
-package com.buffetttest.data.dart;
+package com.buffetttest.data.company;
 
 import static com.buffetttest.data.dart.Elements.obj;
 import static org.junit.jupiter.api.Assertions.assertEquals;

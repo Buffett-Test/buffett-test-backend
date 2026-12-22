@@ -1,4 +1,4 @@
-package com.buffetttest.data;
+package com.buffetttest.data.snapshot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -161,6 +161,20 @@ class SnapshotsTest {
 		assertFalse(((Map<?, ?>) s.get("fieldSources")).containsKey("/sections/macroIndicators/items/0"));
 		assertEquals(3, ((List<?>) s.get("sources")).size());
 		assertNotEquals(assemble(macro("PRESENT")).get("snapshotId"), s.get("snapshotId"));
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void 원문_보충은_API가_준_값을_덮어쓰지_않는다() {
+		Map<String, Object> e = elements();
+		Map<String, Object> returns = (Map<String, Object>) ((Map<String, Object>) e.get("sections")).get("shareholderReturns");
+		returns.put("convertibles", "API 값");
+
+		Map<String, Object> s = Snapshots.assemble(e, valuation(), List.of(), ReportSummarizer.EXCERPTS, "2026-12-19T09:05:12+09:00");
+
+		Map<?, ?> merged = (Map<?, ?>) ((Map<?, ?>) s.get("sections")).get("shareholderReturns");
+		assertEquals("API 값", merged.get("convertibles"));
+		assertFalse(((Map<?, ?>) s.get("fieldSources")).containsKey("/sections/shareholderReturns/convertibles"));
 	}
 
 	@Test

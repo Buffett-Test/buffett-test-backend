@@ -8,8 +8,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-
 import com.buffetttest.data.krx.PriceHistory;
+
 
 /** ECOS 관측 → 스냅샷 macroIndicators 항목. 결정 기록 11절의 다섯 지표 */
 final class Macro {

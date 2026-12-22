@@ -1,4 +1,4 @@
-package com.buffetttest.data;
+package com.buffetttest.data.collection;
 
 import java.time.LocalDate;
 import java.time.ZonedDateTime;
@@ -14,12 +14,13 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import com.buffetttest.data.constituent.ConstituentController;
-import com.buffetttest.data.dart.DartController;
-import com.buffetttest.data.dart.PublicCompanyController;
-import com.buffetttest.data.ecos.MacroController;
+import com.buffetttest.data.Week;
+import com.buffetttest.data.company.PublicCompanyService;
+import com.buffetttest.data.constituent.ConstituentService;
+import com.buffetttest.data.dart.DartService;
+import com.buffetttest.data.ecos.MacroService;
 import com.buffetttest.data.krx.Krx;
+
 
 /**
  * 토요일 09:00 KST 주간 수집(결정 기록 15·16·19절): KRX 5년 시세 채우기, ECOS 거시 지표,
@@ -34,13 +35,13 @@ class WeeklyCollection {
 
 	private final JdbcClient jdbc;
 	private final Krx krx;
-	private final MacroController macro;
-	private final DartController dart;
-	private final ConstituentController constituents;
-	private final PublicCompanyController publicCompanies;
+	private final MacroService macro;
+	private final DartService dart;
+	private final ConstituentService constituents;
+	private final PublicCompanyService publicCompanies;
 
-	WeeklyCollection(JdbcClient jdbc, Krx krx, MacroController macro, DartController dart,
-			ConstituentController constituents, PublicCompanyController publicCompanies) {
+	WeeklyCollection(JdbcClient jdbc, Krx krx, MacroService macro, DartService dart,
+			ConstituentService constituents, PublicCompanyService publicCompanies) {
 		this.jdbc = jdbc;
 		this.krx = krx;
 		this.macro = macro;

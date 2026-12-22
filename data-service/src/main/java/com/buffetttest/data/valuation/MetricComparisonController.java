@@ -1,4 +1,4 @@
-package com.buffetttest.data.dart;
+package com.buffetttest.data.valuation;
 
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 
@@ -15,8 +15,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import com.buffetttest.data.krx.RelativeChartService;
 
-import com.buffetttest.data.krx.RelativeChartController;
 
 /**
  * 리포트 당시 지표의 시장·섹터 중앙값(결정 기록 41절). 내부 전용(Gateway 미노출). 평가 서비스가 리포트 발급 때 후보마다 부른다
@@ -27,13 +27,13 @@ class MetricComparisonController {
 	private static final Logger log = LoggerFactory.getLogger(MetricComparisonController.class);
 
 	private final JdbcClient jdbc;
-	private final ValuationController valuation;
-	private final RelativeChartController sectors;
+	private final ValuationService valuation;
+	private final RelativeChartService sectors;
 	// 한 리포트의 후보들은 같은 priceDate·asOf로 부르므로 구성종목 전체 지표를 한 번만 계산한다
 	// ponytail: 마지막 한 조합만 메모리에 둔다. 재시작하면 다시 계산(350곳, 수십 초)
 	private final Map<String, List<MetricComparison.Peer>> cache = new ConcurrentHashMap<>();
 
-	MetricComparisonController(JdbcClient jdbc, ValuationController valuation, RelativeChartController sectors) {
+	MetricComparisonController(JdbcClient jdbc, ValuationService valuation, RelativeChartService sectors) {
 		this.jdbc = jdbc;
 		this.valuation = valuation;
 		this.sectors = sectors;

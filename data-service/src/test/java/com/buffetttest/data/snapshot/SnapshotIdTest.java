@@ -1,4 +1,4 @@
-package com.buffetttest.data;
+package com.buffetttest.data.snapshot;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 

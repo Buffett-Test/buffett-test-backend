@@ -11,7 +11,7 @@ import java.util.Set;
  * 적자 여부는 유형이 아니라 사전 선별 조건에서 다룬다.
  * ponytail: 대표 업종 하나만 본다. 삼성전자(264)처럼 반도체 비중이 커도 대표 업종이 다르면 GENERAL. A06 라벨로 바꿀 때 해결
  */
-final class Industry {
+public final class Industry {
 
 	/** 사이클 업종(결정 기록 12절): 반도체·화학·철강·조선(311 선박 건조)·해운·정유·건설 */
 	private static final List<String> CYCLICAL = List.of("2611", "2612", "20", "241", "311", "501", "192", "41", "42");
@@ -47,7 +47,7 @@ final class Industry {
 	}
 
 	/** 지주 성격으로 볼 수 있는 회사: 이름에 홀딩스·지주, 또는 업종코드 649(기타 금융)·715(회사 본부). 상장 자회사 지분이 큰 사업회사는 해당 안 됨 */
-	static boolean holdingLike(String code, String name) {
+	public static boolean holdingLike(String code, String name) {
 		return name.contains("홀딩스") || name.contains("지주") || "649".equals(code) || "715".equals(code);
 	}
 
@@ -55,7 +55,7 @@ final class Industry {
 	 * 상장 지분까지 본 최종 유형. 우선순위는 금융 → 지주 → 사이클·일반.
 	 * stakeRatio: 상장 자회사 지분 시가 ÷ 시가총액(지주 성격 회사만, 없으면 null)
 	 */
-	static String refine(String type, String code, String name, Double stakeRatio) {
+	public static String refine(String type, String code, String name, Double stakeRatio) {
 		if (type == null) {
 			return null;
 		}
@@ -67,7 +67,7 @@ final class Industry {
 	}
 
 	/** 기업개황(company.json)을 캐시로 읽어 industryCode·industryDivision·companyType */
-	static Map<String, Object> of(DartClient dart, String corpCode) {
+	public static Map<String, Object> of(DartClient dart, String corpCode) {
 		var company = dart.get("company", Map.of("corp_code", corpCode), true);
 		String code = company.path("induty_code").asString("").strip();
 		Map<String, Object> out = new LinkedHashMap<>();

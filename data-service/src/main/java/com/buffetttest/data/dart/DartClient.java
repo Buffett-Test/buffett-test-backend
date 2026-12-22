@@ -17,7 +17,7 @@ import static org.springframework.http.HttpStatus.BAD_GATEWAY;
 
 /** OpenDART 호출. 000 응답과 원문 ZIP은 DB에 남기고, 같은 요청은 다시 부르지 않는다. */
 @Component
-class DartClient {
+public class DartClient {
 
 	private final JdbcClient jdbc;
 	private final JsonMapper json;
@@ -33,7 +33,7 @@ class DartClient {
 	}
 
 	/** 응답 JSON. 013(데이터 없음)은 list 없이 돌려주고 저장하지 않는다. 그 외 오류는 예외 */
-	JsonNode get(String endpoint, Map<String, String> params, boolean cache) {
+	public JsonNode get(String endpoint, Map<String, String> params, boolean cache) {
 		String request = endpoint + "?" + new TreeMap<>(params).entrySet().stream()
 				.map(e -> e.getKey() + "=" + e.getValue()).collect(Collectors.joining("&"));
 		if (cache) {
@@ -95,7 +95,7 @@ class DartClient {
 	}
 
 	/** 응답의 list를 문자열 맵 목록으로 */
-	static java.util.List<Map<String, String>> rows(JsonNode node) {
+	public static java.util.List<Map<String, String>> rows(JsonNode node) {
 		java.util.List<Map<String, String>> out = new java.util.ArrayList<>();
 		for (JsonNode r : node.path("list")) {
 			Map<String, String> m = new java.util.LinkedHashMap<>();

@@ -1,4 +1,4 @@
-package com.buffetttest.data.dart;
+package com.buffetttest.data.label;
 
 import static com.buffetttest.data.dart.Elements.obj;
 
@@ -15,7 +15,7 @@ import java.util.Set;
  * A06 종목 라벨의 후처리(CompanyLabeler API 3절, 결정 기록 25절). 워커는 부문마다 라벨과 원문 매출 인용만 주고,
  * 인용 확인·비중·상위 3개·기업 유형은 여기서 정한다.
  */
-final class Labels {
+public final class Labels {
 
 	/** 사업 부문 표준 라벨 34개, 기타 포함 (결정 기록 25·33절) */
 	static final List<String> SET = List.of("반도체", "반도체 장비·소재", "전자부품", "디스플레이", "가전·휴대폰", "통신장비", "2차전지",
@@ -107,7 +107,7 @@ final class Labels {
 	}
 
 	/** 일반·사이클만 라벨로 바꾼다(비중 1위 라벨이 사이클이면 CYCLICAL). 그 밖의 유형, 라벨 없음, 1위가 기타면 업종코드 규칙 그대로 */
-	static String companyType(String dartType, List<Map<String, Object>> labels) {
+	public static String companyType(String dartType, List<Map<String, Object>> labels) {
 		if (!"GENERAL".equals(dartType) && !"CYCLICAL".equals(dartType) || labels.isEmpty() || "기타".equals(labels.getFirst().get("label"))) {
 			return dartType;
 		}
