@@ -17,7 +17,7 @@ Gateway는 이 경로를 라우팅하지 않는다. 홈 서버에서 8083을 밖
 
 ## 게시
 
-- **메시지**: 평문 한 건, 서식 모드 없음, 링크 미리보기 끔(`link_preview_options.is_disabled`). 후보마다 이름·한 줄 요약·핵심 근거(`· 발췌 (기간·단위)`), 그다음 리포트 링크, 맨 끝에 고정 고지 전문. 정상 0개는 "이번 주 신규 관찰 후보 없음 (날짜 기준)"과 고지만. 날짜는 `asOf`의 KST 날짜다. 4096자를 넘으면 근거 발췌 끝을 `…`로 줄인다. 요청과 메시지는 접수할 때 고정 저장한다.
+- **메시지**: 평문 한 건, 서식 모드 없음, 링크 미리보기 끔(`link_preview_options.is_disabled`). 후보마다 이름·한 줄 요약, 그다음 리포트 링크, 맨 끝에 고정 고지 전문. 근거는 리포트에만 있다(요청의 `keyEvidence`는 받아서 검사·저장하지만 글에 넣지 않는다). 정상 0개는 "이번 주 신규 관찰 후보 없음 (날짜 기준)"과 고지만. 날짜는 `asOf`의 KST 날짜다. 4096자를 넘으면 `400`. 요청과 메시지는 접수할 때 고정 저장한다.
 - **발송**: 2초마다 접수된 게시를 하나씩 꺼낸다. 꺼낼 때 발송 시작을 기록하고(같은 SQL 문) 텔레그램을 부른다. 봇 토큰(`TELEGRAM_BOT_TOKEN`)이나 채널(`TELEGRAM_CHANNEL_ID`)이 비어 있으면 꺼내지 않는다(`ACCEPTED`로 남는다).
 - **결과 판정**:
 
@@ -87,7 +87,7 @@ Backend 루트에서 `.\gradlew.bat :notification-service:test :notification-ser
 
 ### 검증 (2026-12-13, 기준 ed5f78d + 작업 트리)
 
-- `PublicationMessageTest` 9건: FULL 예시가 architecture 예시 글과 같음, 정상 0개는 링크 없이 고지만, KST 날짜, 4096자 초과 시 발췌 줄임(링크·고지 유지), 줄여도 넘으면 `400`, `400` 사례 11종, 예시 유효, 관리자 알림 형식(링크 없음·고지), 평가 서비스가 보낼 수 없는 알림 종류·사유 거부.
+- `PublicationMessageTest` 9건: FULL 예시가 architecture 예시 글과 같음, 정상 0개는 링크 없이 고지만, KST 날짜, 근거는 글에 넣지 않음, 4096자를 넘으면 `400`, `400` 사례 11종, 예시 유효, 관리자 알림 형식(링크 없음·고지), 평가 서비스가 보낼 수 없는 알림 종류·사유 거부.
 - `TelegramClientTest` 8건(루프백 대역): 평문·미리보기 끔·`message_id`, `400`·`401`·`403`·`404` 거절, `429`의 `retry_after`, `5xx`·읽을 수 없는 `200`은 불명, 보낸 뒤 타임아웃은 불명, 연결 거부는 재시도, 토큰 없음, 결과 문자열에 토큰 없음.
 - `PublicationControllerTest` 5건: `202`·`404`·`409`·`400` 본문과 예시 일치, 읽을 수 없는 본문의 `400`, 관리자 알림 `202`·`400`.
 - `PublicationServicePostgresTest` 17건: 같은 본문 반복(키 순서 무관)은 기존 상태·다른 본문은 `409`, 동시 접수 2건이 한 행, 없는 ID, 게시 한 번과 반복 요청 시 재게시 없음(상태가 `notification-publish-status.json`과 같음), 정상 0개의 링크 없는 글, 응답 유실의 `UNKNOWN`(`notification-publish-unknown.json`과 같음)·관리자 알림·재게시 없음, 거절의 `FAILED`(`notification-publish-failed.json`과 같음)·관리자 알림, `429` 최대 3회 재시도 후 `FAILED`(`TELEGRAM_UNAVAILABLE`, 관리자 알림에 원인 표시), 5분 넘는 대기의 `FAILED`(`TELEGRAM_UNAVAILABLE`), 연결 실패 재시도 후 게시, 발송 중 재시작의 `UNKNOWN`과 미발송 건 게시, 재시작 뒤 이 프로세스가 시작한 발송은 복구가 늦게 끼어들어도 `UNKNOWN`이 되지 않음, 토큰·채널 없음, 기록 수정·삭제 거부, 관리자 알림 1회.

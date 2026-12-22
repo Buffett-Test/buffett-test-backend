@@ -4,8 +4,8 @@ import java.time.ZoneId;
 
 /**
  * The channel post of a publication (decision record §30 "채널 메시지 형식"): plain text, one message, the fixed notice at
- * the end (decision record §14, system structure §4-4). A post over Telegram's 4096 characters shortens the evidence
- * excerpts with "…"; their full text is in the report.
+ * the end (decision record §14, system structure §4-4). Each candidate is its name and one-line summary; the evidence
+ * is in the report behind the link, so no excerpt is cut short here.
  */
 final class PublicationMessage {
 
@@ -18,22 +18,6 @@ final class PublicationMessage {
 	private PublicationMessage() {}
 
 	static String text(Publication publication) {
-		String full = render(publication, Integer.MAX_VALUE);
-		if (full.length() <= MAX_LENGTH) {
-			return full;
-		}
-		int longest = publication.candidates().stream().flatMap(candidate -> candidate.keyEvidence().stream())
-				.mapToInt(evidence -> evidence.excerpt().length()).max().orElse(0);
-		for (int limit = longest - 1; limit >= 0; limit--) {
-			String shortened = render(publication, limit);
-			if (shortened.length() <= MAX_LENGTH) {
-				return shortened;
-			}
-		}
-		throw PublicationRejected.invalid("the post does not fit one Telegram message");
-	}
-
-	private static String render(Publication publication, int excerptLimit) {
 		String date = publication.asOf().atZoneSameInstant(KST).toLocalDate().toString();
 		StringBuilder text = new StringBuilder();
 		if (publication.kind() == Publication.Kind.NO_CANDIDATES) {
@@ -42,27 +26,15 @@ final class PublicationMessage {
 			text.append("이번 주 관찰 후보 (").append(date).append(" 기준)\n\n");
 			int number = 1;
 			for (Publication.Candidate candidate : publication.candidates()) {
-				text.append(number++).append(". ").append(candidate.name()).append('\n').append(candidate.summary()).append('\n');
-				for (Publication.Evidence evidence : candidate.keyEvidence()) {
-					text.append("· ").append(shorten(evidence.excerpt(), excerptLimit));
-					if (evidence.periodUnit() != null && !evidence.periodUnit().isBlank()) {
-						text.append(" (").append(evidence.periodUnit()).append(')');
-					}
-					text.append('\n');
-				}
-				text.append('\n');
+				text.append(number++).append(". ").append(candidate.name()).append('\n').append(candidate.summary())
+						.append("\n\n");
 			}
 			text.append("리포트: ").append(publication.reportUrl()).append("\n\n");
 		}
-		return text.append(NOTICE).toString();
-	}
-
-	private static String shorten(String excerpt, int limit) {
-		if (excerpt.length() <= limit) {
-			return excerpt;
+		String post = text.append(NOTICE).toString();
+		if (post.length() > MAX_LENGTH) {
+			throw PublicationRejected.invalid("the post does not fit one Telegram message");
 		}
-		// Do not split a surrogate pair.
-		int end = limit > 0 && Character.isHighSurrogate(excerpt.charAt(limit - 1)) ? limit - 1 : limit;
-		return excerpt.substring(0, end) + "…";
+		return post;
 	}
 }

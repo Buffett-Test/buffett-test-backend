@@ -38,8 +38,6 @@ class PublicationMessageTest {
 
 				1. 삼성전자
 				두 부문의 영업흑자가 관찰 근거이며, 최근 귀속 이익 둔화가 이어지는지 확인할 필요가 있다.
-				· 시가총액 420조원, FY2025 귀속 순이익 35조원 (2026-12-18 시가총액·FY2025 귀속 순이익 / 원)
-				· 부문 가 영업이익 20조원, 부문 나 영업이익 10조원 (2026Q3 누적 / 원)
 
 				리포트: https://example.invalid/r/Zk3m9QxT7vB2nLwD4sHc8aPeR1uYfJ6g
 
@@ -61,7 +59,7 @@ class PublicationMessageTest {
 	}
 
 	@Test
-	void aLongMessageShortensTheEvidenceExcerptsToFitOneMessage() {
+	void theEvidenceStaysInTheReportAndOutOfThePost() {
 		Map<String, Object> body = example("notification-publish-request");
 		List<Object> candidates = new ArrayList<>();
 		for (int i = 0; i < 3; i++) {
@@ -74,15 +72,15 @@ class PublicationMessageTest {
 
 		String text = PublicationMessage.text(Publication.parse(body));
 
-		assertTrue(text.length() <= PublicationMessage.MAX_LENGTH, String.valueOf(text.length()));
-		assertTrue(text.contains("…"), text);
+		assertFalse(text.contains("가가"), text);
+		assertFalse(text.contains("· "), text);
+		assertFalse(text.contains("FY2025 / 원"), text);
 		assertTrue(text.endsWith(PublicationMessage.NOTICE));
-		assertTrue(text.contains("리포트: https://example.invalid/r/"));
 		assertEquals(3, text.split("두 부문의 영업흑자", -1).length - 1);
 	}
 
 	@Test
-	void aMessageThatCannotFitEvenWithoutExcerptsIsInvalid() {
+	void aPostOverOneTelegramMessageIsInvalid() {
 		Map<String, Object> body = example("notification-publish-request");
 		Map<String, Object> candidate = castMap(((List<?>) body.get("candidates")).get(0));
 		candidate.put("summary", "가".repeat(5000));
