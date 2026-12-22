@@ -24,8 +24,11 @@ import com.buffetttest.evaluation.screening.ScreeningInput.Company;
  */
 final class WeeklyScreening {
 
-	/** Stored with every weekly plan. Raise it whenever a change here, in CompanyType or in Company could select differently. */
-	static final String RULE_VERSION = "1";
+	/**
+	 * Stored with every weekly plan. Raise it whenever a change here, in CompanyType or in Company could select
+	 * differently, and add what changed to README "선별 규칙 버전".
+	 */
+	static final String RULE_VERSION = "2";
 	/** {@link #rank}: equal scores by companyId ascending. */
 	static final String TIE_BREAK = "COMPANY_ID_ASC";
 	static final int TARGET = 30;
@@ -319,19 +322,19 @@ final class WeeklyScreening {
 		Map<String, List<Company>> byModel = eligible.stream()
 				.collect(Collectors.groupingBy(c -> String.join("+", c.companyType().valuationMetrics()), TreeMap::new, Collectors.toList()));
 		byModel.forEach((modelName, model) -> {
-			Map<String, String> groups = industryGroups(model);
+			Map<String, List<Company>> peers = peersByGroup(model);
 			List<String> multiples = model.getFirst().companyType().valuationMetrics();
 			for (String multiple : multiples) {
 				Map<String, Double> overall = percentiles(model, multiple, false);
 				Map<String, List<Company>> byGroup = model.stream()
-						.collect(Collectors.groupingBy(c -> groups.get(c.companyId())));
+						.collect(Collectors.groupingBy(c -> industryGroup(c, peers)));
 				byGroup.forEach((groupName, group) -> {
-					Map<String, Double> inGroup = percentiles(group, multiple, false);
+					Map<String, Double> inGroup = percentiles(peers.get(groupName), multiple, false);
 					for (Company c : group) {
 						double b = (overall.get(c.companyId()) + inGroup.get(c.companyId())) / 2 / multiples.size();
 						cheapness.merge(c.companyId(), b, Double::sum);
 						peerGroups.get(c.companyId()).put("model", new PeerGroup(modelName, model.size()));
-						peerGroups.get(c.companyId()).put("industry", new PeerGroup(groupName, group.size()));
+						peerGroups.get(c.companyId()).put("industry", new PeerGroup(groupName, peers.get(groupName).size()));
 						components.get(c.companyId()).put(multiple + ":model", overall.get(c.companyId()));
 						components.get(c.companyId()).put(multiple + ":industry", inGroup.get(c.companyId()));
 					}
@@ -355,28 +358,27 @@ final class WeeklyScreening {
 	}
 
 	/**
-	 * Industry group per company: its DART division when the division has at least 8 peers on the same
-	 * valuation model, otherwise the KSIC section of the small divisions, otherwise the whole model pool.
-	 * The per-industry cap uses the same group.
+	 * The companies each one is compared with, by group name: its DART division when at least 8 of the division are on
+	 * the same valuation model, otherwise its whole KSIC section when at least 8 are, otherwise the whole model.
+	 * The peers include companies that are themselves in a larger division's group; without them, the few left over
+	 * would be ranked among themselves and a single one would always come first (B10-04).
 	 */
-	static Map<String, String> industryGroups(List<Company> model) {
-		Map<String, Long> perDivision = model.stream()
-				.collect(Collectors.groupingBy(Company::industryDivision, Collectors.counting()));
-		Map<String, Long> perSection = model.stream()
-				.filter(c -> perDivision.get(c.industryDivision()) < MIN_INDUSTRY_GROUP)
-				.collect(Collectors.groupingBy(c -> ksicSection(c.industryDivision()), Collectors.counting()));
-		Map<String, String> groups = new HashMap<>();
+	private static Map<String, List<Company>> peersByGroup(List<Company> model) {
+		Map<String, List<Company>> peers = new HashMap<>();
 		for (Company c : model) {
-			String division = c.industryDivision();
-			if (perDivision.get(division) >= MIN_INDUSTRY_GROUP) {
-				groups.put(c.companyId(), "D" + division);
-			} else if (perSection.get(ksicSection(division)) >= MIN_INDUSTRY_GROUP) {
-				groups.put(c.companyId(), "S" + ksicSection(division));
-			} else {
-				groups.put(c.companyId(), "ALL");
-			}
+			peers.computeIfAbsent("D" + c.industryDivision(), name -> new ArrayList<>()).add(c);
+			peers.computeIfAbsent("S" + ksicSection(c.industryDivision()), name -> new ArrayList<>()).add(c);
 		}
-		return groups;
+		peers.values().removeIf(group -> group.size() < MIN_INDUSTRY_GROUP);
+		peers.put("ALL", model);
+		return peers;
+	}
+
+	/** The name of the smallest of those groups the company belongs to. */
+	private static String industryGroup(Company company, Map<String, List<Company>> peers) {
+		String division = "D" + company.industryDivision();
+		String section = "S" + ksicSection(company.industryDivision());
+		return peers.containsKey(division) ? division : peers.containsKey(section) ? section : "ALL";
 	}
 
 	/** KSIC 10th revision: division (중분류) to section (대분류). */
