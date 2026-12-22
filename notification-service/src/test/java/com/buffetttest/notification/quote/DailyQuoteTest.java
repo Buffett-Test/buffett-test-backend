@@ -78,6 +78,28 @@ class DailyQuoteTest {
 	}
 
 	@Test
+	void aManualPostIsOneOfTheReadyQuotesAtRandomAndIsSentAsShown() {
+		DailyQuote service = service(quotes(3), CHANNEL);
+		HashSet<String> seen = new HashSet<>();
+		for (int i = 0; i < 200; i++) {
+			seen.add(service.random());
+		}
+		assertEquals(new HashSet<>(quotes(3).stream().map(Quote::message).toList()), seen);
+		verify(telegram, never()).sendSilently(any(), any());
+
+		assertEquals(new TelegramClient.Posted(1), service.sendNow("미리 본 글"));
+		verify(telegram, times(1)).sendSilently(CHANNEL, "미리 본 글");
+	}
+
+	@Test
+	void thereIsNoManualPostWithoutQuotesAChannelOrAToken() {
+		assertEquals(null, service(List.of(), CHANNEL).random());
+		assertEquals(null, service(ENOUGH, " ").random());
+		when(telegram.configured()).thenReturn(false);
+		assertEquals(null, service(ENOUGH, CHANNEL).random());
+	}
+
+	@Test
 	void aParaphraseWithoutALinkLeavesTheLinkLineOut() {
 		assertEquals("오늘의 투자 한마디\n\n풀어 쓴 문장.\n\n시험 인물, 시험 책(2000)의 내용을 풀어 씀",
 				new Quote("풀어 쓴 문장.", false, "시험 인물", "시험 책(2000)", null).message());

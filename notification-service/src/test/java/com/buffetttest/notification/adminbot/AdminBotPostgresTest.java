@@ -83,8 +83,8 @@ class AdminBotPostgresTest {
 	}
 
 	@Test
-	void migrationsV1ToV5ApplyInOrder() {
-		assertEquals(List.of("1", "2", "3", "4", "5"), jdbc.sql(
+	void migrationsV1ToV6ApplyInOrder() {
+		assertEquals(List.of("1", "2", "3", "4", "5", "6"), jdbc.sql(
 				"SELECT version FROM flyway_schema_history WHERE success AND version IS NOT NULL ORDER BY installed_rank")
 				.query(String.class).list());
 	}
@@ -191,6 +191,15 @@ class AdminBotPostgresTest {
 		assertThrows(org.springframework.dao.DataIntegrityViolationException.class, () -> jdbc.sql("""
 				INSERT INTO admin_confirmation (code, command, target, requested_by, requested_at, expires_at)
 				VALUES ('ZZZZZZ', 'DELETE', '2026-12-20', 1, now(), now() + interval '5 minutes')""").update());
+	}
+
+	@Test
+	void aQuoteCodeKeepsTheWholePostUntilConfirmed() {
+		AdminConfirmations codes = new AdminConfirmations(jdbc);
+		var pending = new AdminConfirmations.Pending(AdminConfirmations.Command.QUOTE,
+				"오늘의 투자 한마디\n\n" + "가".repeat(500) + "\n원문: https://example.invalid/a", null, false);
+		String code = codes.issue(pending, ADMIN, AT, Duration.ofMinutes(5));
+		assertEquals(new AdminConfirmations.Granted(pending), codes.use(code, ADMIN, AT.plusSeconds(10)));
 	}
 
 	@Test

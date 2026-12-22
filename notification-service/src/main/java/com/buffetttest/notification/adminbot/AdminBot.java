@@ -18,11 +18,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import com.buffetttest.notification.quote.DailyQuote;
 import com.buffetttest.notification.telegram.TelegramClient;
 
 /**
  * The admin chat's commands (backend #50, #57): {@code /status}, {@code /evaluate}, {@code /recover},
- * {@code /publish}, {@code /resend}, {@code /revoke}, {@code /confirm} and {@code /help}. Each answer is one plain-text message of at most 4096 characters, with IDs but
+ * {@code /publish}, {@code /resend}, {@code /revoke}, {@code /quote}, {@code /confirm} and {@code /help}. Each answer is one plain-text message of at most 4096 characters, with IDs but
  * never a report link or token. The irreversible commands only show what would happen and a one-time code;
  * {@code /confirm <code>} from the same admin within the time limit runs the command, once. An admin API that does
  * not answer is not called again: the admin checks with {@code /status}.
@@ -36,19 +37,22 @@ class AdminBot implements AdminCommands {
 	private final AdminApi api;
 	private final AdminConfirmations confirmations;
 	private final TelegramClient telegram;
+	private final DailyQuote quotes;
 	private final Duration confirmTtl;
 	private final Clock clock;
 
 	@Autowired
-	AdminBot(AdminApi api, AdminConfirmations confirmations, TelegramClient telegram,
+	AdminBot(AdminApi api, AdminConfirmations confirmations, TelegramClient telegram, DailyQuote quotes,
 			@Value("${telegram.admin-bot.confirm-ttl:PT5M}") Duration confirmTtl) {
-		this(api, confirmations, telegram, confirmTtl, Clock.systemUTC());
+		this(api, confirmations, telegram, quotes, confirmTtl, Clock.systemUTC());
 	}
 
-	AdminBot(AdminApi api, AdminConfirmations confirmations, TelegramClient telegram, Duration confirmTtl, Clock clock) {
+	AdminBot(AdminApi api, AdminConfirmations confirmations, TelegramClient telegram, DailyQuote quotes,
+			Duration confirmTtl, Clock clock) {
 		this.api = api;
 		this.confirmations = confirmations;
 		this.telegram = telegram;
+		this.quotes = quotes;
 		this.confirmTtl = confirmTtl;
 		this.clock = clock;
 	}
@@ -93,6 +97,7 @@ class AdminBot implements AdminCommands {
 			case "/resend" -> first == null || rest != null ? AdminReplies.usage("/resend <선정 ID>") : resend(first, message.fromId());
 			case "/revoke" -> first == null || rest == null ? AdminReplies.usage("/revoke <리포트 ID> <사유>")
 					: revoke(first, rest, message.fromId());
+			case "/quote" -> first != null ? AdminReplies.usage("/quote") : quote(message.fromId());
 			case "/confirm" -> first == null || rest != null ? AdminReplies.usage("/confirm <코드>") : confirm(first, message.fromId());
 			case "/help", "/start" -> AdminReplies.HELP;
 			default -> "알 수 없는 명령입니다. /help로 명령을 확인하세요.";
@@ -261,6 +266,19 @@ class AdminBot implements AdminCommands {
 				+ confirmLine(code);
 	}
 
+	// --- /quote ---
+
+	/** Shows a random quote; the code holds the very post shown, so nothing else can go out. */
+	private String quote(long fromId) {
+		String post = quotes.random();
+		if (post == null) {
+			return "보낼 수 있는 명언이 없거나 봇 토큰·채널이 설정되지 않았습니다.";
+		}
+		String code = issue(new AdminConfirmations.Pending(AdminConfirmations.Command.QUOTE, post, null, false), fromId);
+		return "[명언 발송 확인] 아래 글을 채널에 바로 올립니다. 다른 글을 고르려면 /quote 를 다시 보내세요.\n\n" + post + "\n\n"
+				+ confirmLine(code);
+	}
+
 	// --- /confirm ---
 
 	private String confirm(String code, long fromId) {
@@ -279,6 +297,7 @@ class AdminBot implements AdminCommands {
 			case EVALUATE -> AdminReplies.evaluated(pending.target(), api.evaluate(LocalDate.parse(pending.target())));
 			case PUBLISH -> AdminReplies.published(pending.target(), api.publish(LocalDate.parse(pending.target())));
 			case RESEND -> AdminReplies.resent(pending.target(), api.resend(pending.target(), pending.confirmedNotPosted()));
+			case QUOTE -> AdminReplies.quoted(quotes.sendNow(pending.target()));
 			case REVOKE -> AdminReplies.revoked(api.revoke(pending.target(), pending.reason()));
 		};
 	}
