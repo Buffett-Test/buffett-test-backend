@@ -10,6 +10,7 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -139,6 +140,7 @@ public class ValuationService {
 		private final List<Map<String, Object>> issues = new ArrayList<>();
 		private final List<Map<String, Object>> sources = new ArrayList<>();
 		private final Map<String, String> ids = new LinkedHashMap<>(); // 접수번호 → sourceId
+		private final Map<String, String> readFrom = new HashMap<>(); // 사업연도 → 그 값을 읽은 보고서의 sourceId
 
 		Valuing(String stockCode, String requested, OffsetDateTime asOf) {
 			this.stockCode = stockCode;
@@ -169,24 +171,15 @@ public class ValuationService {
 			Statement annual = statement(fy);
 			Statement older = statement(old);
 			List<Fin> years = new ArrayList<>();
-			addYears(years, fy, annual, new String[][] {{"thstrm_amount", "0"}, {"frmtrm_amount", "1"}, {"bfefrmtrm_amount", "2"}});
+			addYears(years, readFrom, ids.get(annual.rceptNo()), fy, annual, new String[][] {{"thstrm_amount", "0"}, {"frmtrm_amount", "1"}, {"bfefrmtrm_amount", "2"}});
 			// t−3 사업보고서 재무가 OpenDART에 없으면(예: KB금융 2022) t−2 사업보고서의 전기·전전기 열로 채운다
 			String[][] olderCols = {{"thstrm_amount", "3"}, {"frmtrm_amount", "4"}};
 			if (older.isEmpty()) {
 				older = statement(new Period(fy.year() - 2, 12));
 				olderCols = new String[][] {{"frmtrm_amount", "3"}, {"bfefrmtrm_amount", "4"}};
 			}
-			addYears(years, fy, older, olderCols);
+			addYears(years, readFrom, ids.get(older.rceptNo()), fy, older, olderCols);
 			return years;
-		}
-
-		private static void addYears(List<Fin> years, Period fy, Statement statement, String[][] cols) {
-			for (String[] c : cols) {
-				Fin f = Metrics.fin("FY" + (fy.year() - Integer.parseInt(c[1])), statement, c[0], c[0], c[0]);
-				if (f.revenue() != null || f.equity().total() != null) {
-					years.add(f);
-				}
-			}
 		}
 
 		String latestLabel() {
@@ -257,12 +250,34 @@ public class ValuationService {
 			}
 			fieldSources.put("/sections/valuation/screeningMetrics", all);
 			fieldSources.put("/sections/valuation/annualMetrics", all);
+			@SuppressWarnings("unchecked")
+			List<Map<String, Object>> history5y = (List<Map<String, Object>>) metrics.get("annualHistory");
+			fieldSources.putAll(historySources(history5y, readFrom));
 			fieldSources.put("/sections/priceHistory", List.of(krxId));
 
 			return obj("companyId", stockCode, "asOf", asOf.format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX")), "priceDate", trade.toString(),
 					"basis", reports.basis(), "sources", sources, "fieldSources", fieldSources,
 					"sections", obj("valuation", valuation, "priceHistory", priceHistory), "issues", issues);
 		}
+	}
+
+	/** 매출이나 자본이 있는 사업연도만 더하고, 어느 보고서에서 읽었는지 남긴다. cols: {읽을 열, 최근 사업연도에서 뺄 햇수} */
+	static void addYears(List<Fin> years, Map<String, String> readFrom, String sourceId, Period fy, Statement statement, String[][] cols) {
+		for (String[] c : cols) {
+			Fin f = Metrics.fin("FY" + (fy.year() - Integer.parseInt(c[1])), statement, c[0], c[0], c[0]);
+			if (f.revenue() != null || f.equity().total() != null) {
+				years.add(f);
+				readFrom.put(f.period(), sourceId);
+			}
+		}
+	}
+
+	static Map<String, Object> historySources(List<Map<String, Object>> history, Map<String, String> readFrom) {
+		Map<String, Object> out = new LinkedHashMap<>();
+		for (int i = 0; i < history.size(); i++) {
+			out.put("/sections/valuation/annualHistory/" + i, List.of(readFrom.get((String) history.get(i).get("period"))));
+		}
+		return out;
 	}
 
 	static String priceAvailableBy(LocalDate trade) {
