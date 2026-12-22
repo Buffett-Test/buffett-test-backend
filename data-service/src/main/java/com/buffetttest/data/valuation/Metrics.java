@@ -4,6 +4,8 @@ import static com.buffetttest.data.JsonDoc.obj;
 import static com.buffetttest.data.krx.PriceHistory.ratio;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -68,7 +70,35 @@ final class Metrics {
 		}
 	}
 
-	private static final String BASIS_MIXED = "BASIS_MIXED", INSUFFICIENT_YEARS = "INSUFFICIENT_YEARS", ATTRIBUTION_MISSING = "ATTRIBUTION_MISSING";
+	private static final String BASIS_MIXED = "BASIS_MIXED", INSUFFICIENT_YEARS = "INSUFFICIENT_YEARS", ATTRIBUTION_MISSING = "ATTRIBUTION_MISSING",
+			VALUE_MISSING = "VALUE_MISSING", NOT_MEANINGFUL = "NOT_MEANINGFUL", NO_INTEREST_PAID = "NO_INTEREST_PAID";
+
+	/** 계산 결과. 값이 없으면 사유와 사유 코드가 있다. 공시에 값이 없는 것(missing)과 적자·자본잠식처럼 뜻이 없는 것(meaningless)을 나눈다 */
+	private record Calc(Number value, String reason, String reasonCode) {
+
+		static Calc of(Number value) {
+			return new Calc(value, null, null);
+		}
+
+		static Calc missing(String reason) {
+			return new Calc(null, reason, VALUE_MISSING);
+		}
+
+		static Calc meaningless(String reason) {
+			return new Calc(null, reason, NOT_MEANINGFUL);
+		}
+
+		/** 값이 있으면 그 값, 없으면 missing */
+		static Calc orMissing(Number value, String reason) {
+			return value == null ? missing(reason) : of(value);
+		}
+
+		/** a ÷ b. 하나라도 없으면 missing, b가 0 이하면 meaningless */
+		static Calc ratio(Long a, Long b, String missing, String meaningless) {
+			return a == null || b == null ? missing(missing) : b <= 0 ? meaningless(meaningless) : of((double) a / b);
+		}
+	}
+
 	/** 5년 지표를 내는 데 필요한 최소 연수(결정 기록 54절) */
 	private static final int MIN_YEARS = 3;
 
@@ -148,21 +178,17 @@ final class Metrics {
 		return Math.max(0, Math.min(0.5, (double) tax / pretax));
 	}
 
-	private static Map<String, Object> m(String name, Object value, String period, String type, String unit, Scope scope,
-			String formula, String reason) {
+	private static Map<String, Object> m(String name, Calc calc, String period, String type, String unit, Scope scope, String formula) {
+		Object value = calc.value();
 		Map<String, Object> out = obj("name", name, "value", value instanceof Double v ? ratio(v) : value, "period", period,
 				"periodType", type, "unit", unit, "scope", scope.text(), "attribution", scope.attribution(), "formula", formula);
 		if (value == null) {
-			out.put("reason", reason);
+			withhold(out, calc.reason(), calc.reasonCode());
 		}
 		return out;
 	}
 
-	private static Double div(Long a, Long b) {
-		return a == null || b == null || b == 0 ? null : (double) a / b;
-	}
-
-	/** 계약 규칙 때문에 값을 내지 않는 지표. 사유와 코드를 남긴다 */
+	/** 값을 내지 않는 지표. 사유와 코드를 남긴다 */
 	private static void withhold(Map<String, Object> metric, String reason, String reasonCode) {
 		metric.put("value", null);
 		metric.put("reason", reason);
@@ -178,24 +204,44 @@ final class Metrics {
 		return equity == null || f.borrowings() == null || f.cash() == null ? null : equity + f.borrowings() - f.cash();
 	}
 
-	private static Double roic(Fin f) {
+	private static Calc roic(Fin f) {
 		Long ic = investedCapital(f);
-		return f.op() == null || ic == null || ic <= 0 ? null : f.op() * (1 - taxRate(f.tax(), f.pretax())) / ic;
+		return f.op() == null || ic == null ? Calc.missing("영업이익·투하자본 값 없음")
+				: ic <= 0 ? Calc.meaningless("투하자본 0 이하") : Calc.of(f.op() * (1 - taxRate(f.tax(), f.pretax())) / ic);
 	}
 
-	private static Double margin(Long op, Long revenue) {
-		return revenue == null || revenue <= 0 ? null : div(op, revenue);
+	private static Calc margin(Long op, Long revenue) {
+		return Calc.ratio(op, revenue, "매출·영업이익 값 없음", "매출 0 이하");
 	}
 
-	/** PER: 순이익 적자·값 없음은 null */
-	private static Map<String, Object> per(long cap, Long ni, String period, String type, Scope scope, String formula) {
-		String reason = ni == null ? "순이익 값 없음" : ni <= 0 ? "순이익 적자(" + ni + "원)" : null;
-		return m("PER", reason == null ? (double) cap / ni : null, period, type, "MULTIPLE", scope, formula, reason);
+	private static Calc per(long cap, Long ni) {
+		return Calc.ratio(cap, ni, "순이익 값 없음", "순이익 적자(" + ni + "원)");
 	}
 
-	private static Map<String, Object> pbr(long cap, Long eq, String period, String type, Scope scope, String formula) {
-		String reason = eq == null ? "자본 값 없음" : eq <= 0 ? "자본잠식(" + eq + "원)" : null;
-		return m("PBR", reason == null ? (double) cap / eq : null, period, type, "MULTIPLE", scope, formula, reason);
+	private static Calc pbr(long cap, Long equity) {
+		return Calc.ratio(cap, equity, "자본 값 없음", "자본잠식(" + equity + "원)");
+	}
+
+	/** 순이익 ÷ 기말 자본. 순이익과 자본의 귀속을 맞춘다 */
+	private static Calc roe(Fin f, boolean controlling) {
+		Function<Owned, Long> side = controlling ? Owned::own : Owned::total;
+		return Calc.ratio(side.apply(f.ni()), side.apply(f.equity()), "순이익·자본 값 없음", "자본잠식");
+	}
+
+	private static Calc debtRatio(Fin f) {
+		return Calc.ratio(f.liabilities(), f.equity().total(), "부채·자본 값 없음", "자본잠식");
+	}
+
+	/** a − b. 값이 없는 쪽이 있으면 그 사유 */
+	private static Calc difference(Calc a, Calc b) {
+		return a.value() == null ? a : b.value() == null ? b : Calc.of(a.value().doubleValue() - b.value().doubleValue());
+	}
+
+	private static Calc interestCoverage(Fin f) {
+		if (f.interestPaid() != null && f.interestPaid() == 0) {
+			return new Calc(null, "이자 지급 없음", NO_INTEREST_PAID);
+		}
+		return Calc.ratio(f.op(), f.interestPaid(), "영업이익·이자 지급 값 없음", null); // 이자 지급은 절댓값이라 0보다 크다
 	}
 
 	static Map<String, Object> build(long cap, Fin ttm, String latestPeriod, List<Fin> annual, List<Quarter> quarters) {
@@ -220,20 +266,19 @@ final class Metrics {
 		String p = fy.period();
 		Scope whole = Scope.of(fy);
 		Fin before = annual.size() > 1 ? annual.get(1) : null;
-		annualMetrics.add(per(cap, fy.ni().value(), p, "FY", Scope.of(fy, fy.ni().own() != null), "시가총액 ÷ " + p + " 순이익"));
-		annualMetrics.add(pbr(cap, fy.equity().value(), p, "FY", Scope.of(fy, fy.equity().own() != null), "시가총액 ÷ " + p + " 기말 자본"));
+		annualMetrics.add(m("PER", per(cap, fy.ni().value()), p, "FY", "MULTIPLE", Scope.of(fy, fy.ni().own() != null), "시가총액 ÷ " + p + " 순이익"));
+		annualMetrics.add(m("PBR", pbr(cap, fy.equity().value()), p, "FY", "MULTIPLE", Scope.of(fy, fy.equity().own() != null), "시가총액 ÷ " + p + " 기말 자본"));
 		// 순이익과 기초·기말 자본이 모두 지배주주 몫일 때만 지배주주, 하나라도 없으면 셋 다 전체로 계산한다
 		boolean own = before != null && hasOwn(fy) && before.equity().own() != null;
 		Function<Owned, Long> side = own ? Owned::own : Owned::total;
 		Long opening = before == null ? null : side.apply(before.equity()), closing = side.apply(fy.equity());
 		Long avgEq = opening == null || closing == null ? null : (closing + opening) / 2;
-		annualMetrics.add(m("ROE", avgEq == null || avgEq <= 0 ? null : div(side.apply(fy.ni()), avgEq), p, "FY", "RATIO", Scope.of(fy, own),
-				"순이익 ÷ 기초·기말 평균 자본", avgEq == null ? "기초 자본 값 없음" : "평균 자본 0 이하 또는 순이익 값 없음"));
+		annualMetrics.add(m("ROE", Calc.ratio(side.apply(fy.ni()), avgEq, "순이익 또는 기초·기말 자본 값 없음", "평균 자본 0 이하"), p, "FY", "RATIO", Scope.of(fy, own),
+				"순이익 ÷ 기초·기말 평균 자본"));
 		annualMetrics.add(m("ROIC", roic(fy), p, "FY", "RATIO", whole,
-				"영업이익 × (1 − 유효세율 " + ratio(taxRate(fy.tax(), fy.pretax())) + ") ÷ (자본총계 + 차입금 − 현금)", "영업이익·투하자본 값 없음 또는 투하자본 0 이하"));
-		Long fcf = fy.cfo() == null || fy.capex() == null ? null : fy.cfo() - fy.capex();
-		annualMetrics.add(m("FCF_YIELD", fcf == null ? null : (double) fcf / cap, p, "FY", "RATIO", whole,
-				"(영업현금흐름 − 유형·무형자산 취득) ÷ 시가총액", "영업현금흐름·유형자산 취득 값 없음"));
+				"영업이익 × (1 − 유효세율 " + ratio(taxRate(fy.tax(), fy.pretax())) + ") ÷ (자본총계 + 차입금 − 현금)"));
+		annualMetrics.add(m("FCF_YIELD", Calc.ratio(fcf(fy), cap, "영업현금흐름·유형자산 취득 값 없음", null), p, "FY", "RATIO", whole,
+				"(영업현금흐름 − 유형·무형자산 취득) ÷ 시가총액"));
 		return annualMetrics;
 	}
 
@@ -243,38 +288,46 @@ final class Metrics {
 		Fin fy = annual.isEmpty() ? null : annual.getFirst();
 		String t = ttm.period();
 		Scope whole = Scope.of(ttm), income = Scope.of(ttm, ttm.ni().own() != null);
-		screening.add(per(cap, ttm.ni().value(), t, "TTM", income, "시가총액 ÷ 최근 4분기 순이익"));
-		screening.add(pbr(cap, ttm.equity().value(), latestPeriod, "QUARTER", Scope.of(ttm, ttm.equity().own() != null), "시가총액 ÷ " + latestPeriod + " 기말 자본"));
+		screening.add(m("PER", per(cap, ttm.ni().value()), t, "TTM", "MULTIPLE", income, "시가총액 ÷ 최근 4분기 순이익"));
+		screening.add(m("PBR", pbr(cap, ttm.equity().value()), latestPeriod, "QUARTER", "MULTIPLE", Scope.of(ttm, ttm.equity().own() != null), "시가총액 ÷ " + latestPeriod + " 기말 자본"));
 		screening.add(m("ROE", roe(ttm, hasOwn(ttm)), t, "TTM", "RATIO", Scope.of(ttm, hasOwn(ttm)),
-				"최근 4분기 순이익 ÷ " + latestPeriod + " 기말 자본", "자본잠식 또는 값 없음"));
-		screening.add(m("OPERATING_INCOME", ttm.op(), t, "TTM", "KRW", whole, "최근 4분기 영업이익", "영업이익 값 없음"));
-		screening.add(m("NET_INCOME_TO_OPERATING_INCOME", ttm.op() == null || ttm.op() <= 0 ? null : div(ttm.ni().value(), ttm.op()), t, "TTM", "RATIO", income,
-				"최근 4분기 순이익 ÷ 영업이익(크게 웃돌면 일회성 의심)", "영업이익 적자 또는 값 없음"));
-		screening.add(m("TOTAL_EQUITY", ttm.equity().total(), latestPeriod, "QUARTER", "KRW", whole, latestPeriod + " 기말 자본총계", "자본총계 값 없음"));
-		screening.add(m("DEBT_RATIO", debtRatio(ttm), latestPeriod, "QUARTER", "RATIO", whole, "부채총계 ÷ 자본총계", "자본잠식 또는 값 없음"));
+				"최근 4분기 순이익 ÷ " + latestPeriod + " 기말 자본"));
+		screening.add(m("OPERATING_INCOME", Calc.orMissing(ttm.op(), "영업이익 값 없음"), t, "TTM", "KRW", whole, "최근 4분기 영업이익"));
+		screening.add(m("NET_INCOME_TO_OPERATING_INCOME", Calc.ratio(ttm.ni().value(), ttm.op(), "순이익·영업이익 값 없음", "영업이익 0 이하"), t, "TTM", "RATIO", income,
+				"최근 4분기 순이익 ÷ 영업이익(크게 웃돌면 일회성 의심)"));
+		screening.add(m("TOTAL_EQUITY", Calc.orMissing(ttm.equity().total(), "자본총계 값 없음"), latestPeriod, "QUARTER", "KRW", whole, latestPeriod + " 기말 자본총계"));
+		screening.add(m("DEBT_RATIO", debtRatio(ttm), latestPeriod, "QUARTER", "RATIO", whole, "부채총계 ÷ 자본총계"));
 		Fin base = annual.stream().filter(f -> !f.period().equals(latestPeriod) && !f.period().equals("FY" + latestPeriod)).findFirst().orElse(null);
-		Double nowRatio = debtRatio(ttm), baseRatio = base == null ? null : debtRatio(base);
-		screening.add(m("DEBT_RATIO_CHANGE", nowRatio == null || baseRatio == null ? null : nowRatio - baseRatio, latestPeriod, "QUARTER", "RATIO",
-				whole, "부채비율 − " + (base == null ? "직전 사업연도" : base.period()) + " 기말 부채비율", "비교할 부채비율 없음"));
+		screening.add(m("DEBT_RATIO_CHANGE", difference(debtRatio(ttm), base == null ? Calc.missing("비교할 사업연도 없음") : debtRatio(base)), latestPeriod, "QUARTER", "RATIO",
+				whole, "부채비율 − " + (base == null ? "직전 사업연도" : base.period()) + " 기말 부채비율"));
 		if (base != null && base.separate() != ttm.separate()) {
 			withhold(screening.getLast(), "비교할 두 시점의 연결·별도가 다름", BASIS_MIXED);
 		}
 		if (fy != null) {
-			screening.add(m("INTEREST_COVERAGE", fy.interestPaid() == null || fy.interestPaid() == 0 ? null : div(fy.op(), Math.abs(fy.interestPaid())),
-					fy.period(), "FY", "MULTIPLE", Scope.of(fy), "영업이익 ÷ 현금흐름표 이자의 지급", "이자 지급 없음 또는 값 없음"));
+			screening.add(m("INTEREST_COVERAGE", interestCoverage(fy),
+					fy.period(), "FY", "MULTIPLE", Scope.of(fy), "영업이익 ÷ 현금흐름표 이자의 지급"));
 		}
 		return screening;
 	}
 
-	/** 여러 해를 쓰는 지표의 연도: 쓴 해와 뺀 해 */
+	/** 여러 해를 쓰는 지표의 연도: 쓸 해와 계약 규칙으로 뺀 해 */
 	private record Years(List<Fin> used, List<Map<String, Object>> excluded, boolean controlling) {
 
-		String range() {
-			return used.isEmpty() ? null : used.getLast().period() + "~" + used.getFirst().period();
-		}
-
-		String label() {
-			return used.size() + "개 연도";
+		/** 해마다 yearly를 구해 값이 있는 해만 combine으로 합친다. 쓴 연수와 뺀 해를 남긴다. formula의 %s는 쓴 연수 */
+		Map<String, Object> metric(String name, Function<Fin, Calc> yearly, Function<List<Double>, Calc> combine, String unit, Scope scope,
+				String formula) {
+			List<Fin> observed = used.stream().filter(f -> yearly.apply(f).value() != null).toList();
+			List<Map<String, Object>> out = new ArrayList<>(excluded);
+			used.stream().filter(f -> !observed.contains(f)).forEach(f -> out.add(Metrics.excluded(f, yearly.apply(f).reasonCode())));
+			out.sort(Comparator.comparing((Map<String, Object> e) -> (String) e.get("period")).reversed());
+			List<Fin> range = observed.isEmpty() ? used : observed;
+			Calc calc = observed.isEmpty() ? yearly.apply(used.getFirst())
+					: combine.apply(observed.stream().map(f -> yearly.apply(f).value().doubleValue()).toList());
+			Map<String, Object> metric = m(name, calc, range.getLast().period() + "~" + range.getFirst().period(), "FY_AVG", unit, scope,
+					formula.formatted(observed.size() + "개 연도"));
+			metric.put("yearsUsed", observed.size());
+			metric.put("excludedYears", out);
+			return metric;
 		}
 
 		/**
@@ -296,15 +349,8 @@ final class Metrics {
 		return f.ni().own() != null && f.equity().own() != null;
 	}
 
-	/** 순이익 ÷ 기말 자본. 순이익과 자본의 귀속을 맞춘다 */
-	private static Double roe(Fin f, boolean controlling) {
-		Long equity = controlling ? f.equity().own() : f.equity().total();
-		return equity == null || equity <= 0 ? null : div(controlling ? f.ni().own() : f.ni().total(), equity);
-	}
-
-	private static Double debtRatio(Fin f) {
-		Long equity = f.equity().total();
-		return equity == null || equity <= 0 ? null : div(f.liabilities(), equity);
+	private static Long fcf(Fin f) {
+		return f.cfo() == null || f.capex() == null ? null : f.cfo() - f.capex();
 	}
 
 	/** screeningMetrics 중 5개 연도 값: 있는 연도 중 최근 사업연도와 연결·별도가 같은 해만 */
@@ -317,63 +363,84 @@ final class Metrics {
 		Predicate<Fin> sameBasis = f -> f.separate() == latest.separate();
 		Years all = new Years(five.stream().filter(sameBasis).toList(),
 				five.stream().filter(sameBasis.negate()).map(f -> excluded(f, BASIS_MIXED)).toList(), false);
-		Scope whole = Scope.of(latest);
+		Years ni = all.controlling(f -> f.ni().own() != null), both = all.controlling(Metrics::hasOwn);
+		Scope whole = Scope.of(latest), niScope = Scope.of(latest, ni.controlling()), bothScope = Scope.of(latest, both.controlling());
+
+		Function<Fin, Calc> income = f -> Calc.orMissing(ni.controlling() ? f.ni().own() : f.ni().total(), "순이익 값 없음");
+		Function<Fin, Calc> operating = f -> Calc.orMissing(f.op(), "영업이익 값 없음");
+		Function<Fin, Calc> opMargin = f -> margin(f.op(), f.revenue());
+		Function<Fin, Calc> roe = f -> roe(f, both.controlling());
+		Function<Fin, Calc> free = f -> Calc.orMissing(fcf(f), "영업현금흐름·유형자산 취득 값 없음");
+		// 영업현금흐름이 연결 전체라 순이익도 전체로 나눈다
+		Function<Fin, Calc> paid = f -> f.ni().total() == null ? Calc.missing("순이익 값 없음") : Calc.orMissing(f.cfo(), "영업현금흐름 값 없음");
+		Calc ttmMargin = margin(ttm.op(), ttm.revenue());
 
 		List<Map<String, Object>> metrics = new ArrayList<>();
-		String range = all.range(), years = all.label();
-		Years ni = all.controlling(f -> f.ni().own() != null);
-		Function<Fin, Long> income = f -> ni.controlling() ? f.ni().own() : f.ni().total();
-		Double avgNi = avg(ni.used(), f -> income.apply(f) == null ? null : (double) income.apply(f));
-		metrics.add(with(ni, m("PER_NORMALIZED_5Y", avgNi == null || avgNi <= 0 ? null : cap / avgNi, ni.range(), "FY_AVG", "MULTIPLE",
-				Scope.of(latest, ni.controlling()), "시가총액 ÷ " + ni.label() + " 평균 순이익", "평균 순이익 적자 또는 값 없음")));
-		metrics.add(with(all, m("ROIC_5Y_AVG", avg(all.used(), Metrics::roic), range, "FY_AVG", "RATIO", whole, years + " ROIC 평균", "ROIC 값 없음")));
-		Function<Fin, Double> opMargin = f -> margin(f.op(), f.revenue());
-		metrics.add(with(all, m("OPERATING_MARGIN_5Y_AVG", avg(all.used(), opMargin), range, "FY_AVG", "RATIO", whole, years + " 영업이익률 평균",
-				"매출·영업이익 값 없음")));
-		metrics.add(with(all, m("OPERATING_MARGIN_RANGE_5Y", spread(all.used(), opMargin), range, "FY_AVG", "RATIO", whole,
-				years + " 영업이익률 최고 − 최저", "두 해 이상 값 필요")));
-		Double ttmMargin = margin(ttm.op(), ttm.revenue());
-		List<Double> margins = all.used().stream().map(opMargin).filter(v -> v != null).toList();
-		metrics.add(with(all, m("OPERATING_MARGIN_PERCENTILE_5Y", ttmMargin == null || margins.isEmpty() ? null
-				: (double) margins.stream().filter(v -> v <= ttmMargin).count() / margins.size(), ttm.period(), "TTM", "RATIO", whole,
-				"최근 4분기 영업이익률 이하인 연간 영업이익률의 비율(" + years + ")", "영업이익률 값 없음")));
-		Years both = all.controlling(Metrics::hasOwn);
-		Scope bothScope = Scope.of(latest, both.controlling());
-		Function<Fin, Double> roe = f -> roe(f, both.controlling());
-		metrics.add(with(both, m("ROE_5Y_AVG", avg(both.used(), roe), both.range(), "FY_AVG", "RATIO", bothScope,
-				both.label() + " 순이익 ÷ 기말 자본 평균", "ROE 값 없음")));
-		metrics.add(with(both, m("ROE_RANGE_5Y", spread(both.used(), roe), both.range(), "FY_AVG", "RATIO", bothScope,
-				both.label() + " ROE 최고 − 최저", "두 해 이상 값 필요")));
-		metrics.add(with(all, count("OPERATING_PROFIT_YEARS_5Y", all.used(), f -> f.op() != null && f.op() > 0, range, whole,
-				"영업이익 흑자 연수(" + years + ")")));
-		metrics.add(with(ni, count("NET_INCOME_POSITIVE_YEARS_5Y", ni.used(), f -> income.apply(f) != null && income.apply(f) > 0, ni.range(),
-				Scope.of(latest, ni.controlling()), "순이익 흑자 연수(" + ni.label() + ")")));
-		metrics.add(with(all, count("FCF_POSITIVE_YEARS_5Y", all.used(), f -> f.cfo() != null && f.capex() != null && f.cfo() - f.capex() > 0, range,
-				whole, "영업현금흐름 − 유형·무형자산 취득 흑자 연수(" + years + ")")));
-		// 영업현금흐름이 연결 전체라 순이익도 전체로 나눈다
-		List<Fin> paid = all.used().stream().filter(f -> f.cfo() != null && f.ni().total() != null).toList();
-		long cfoSum = paid.stream().mapToLong(Fin::cfo).sum(), niSum = paid.stream().mapToLong(f -> f.ni().total()).sum();
-		metrics.add(with(all, m("CFO_TO_NET_INCOME_5Y", niSum <= 0 ? null : (double) cfoSum / niSum, range, "FY_AVG", "RATIO", whole,
-				years + " 영업현금흐름 합 ÷ 전체 순이익 합", "순이익 합 0 이하 또는 값 없음")));
+		metrics.add(ni.metric("PER_NORMALIZED_5Y", income, v -> average(v) <= 0 ? Calc.meaningless("평균 순이익 0 이하") : Calc.of(cap / average(v)),
+				"MULTIPLE", niScope, "시가총액 ÷ %s 평균 순이익"));
+		metrics.add(all.metric("ROIC_5Y_AVG", Metrics::roic, v -> Calc.of(average(v)), "RATIO", whole, "%s ROIC 평균"));
+		metrics.add(all.metric("OPERATING_MARGIN_5Y_AVG", opMargin, v -> Calc.of(average(v)), "RATIO", whole, "%s 영업이익률 평균"));
+		metrics.add(all.metric("OPERATING_MARGIN_RANGE_5Y", opMargin, Metrics::spread, "RATIO", whole, "%s 영업이익률 최고 − 최저"));
+		Map<String, Object> percentile = all.metric("OPERATING_MARGIN_PERCENTILE_5Y", opMargin, v -> ttmMargin.value() == null ? ttmMargin
+				: Calc.of((double) v.stream().filter(x -> x <= ttmMargin.value().doubleValue()).count() / v.size()), "RATIO", whole,
+				"최근 4분기 영업이익률 이하인 연간 영업이익률의 비율(%s)");
+		percentile.put("period", ttm.period());
+		percentile.put("periodType", "TTM");
+		metrics.add(percentile);
+		metrics.add(both.metric("ROE_5Y_AVG", roe, v -> Calc.of(average(v)), "RATIO", bothScope, "%s 순이익 ÷ 기말 자본 평균"));
+		metrics.add(both.metric("ROE_RANGE_5Y", roe, Metrics::spread, "RATIO", bothScope, "%s ROE 최고 − 최저"));
+		metrics.add(all.metric("OPERATING_PROFIT_YEARS_5Y", operating, Metrics::positives, "COUNT", whole, "영업이익 흑자 연수(%s)"));
+		metrics.add(ni.metric("NET_INCOME_POSITIVE_YEARS_5Y", income, Metrics::positives, "COUNT", niScope, "순이익 흑자 연수(%s)"));
+		metrics.add(all.metric("FCF_POSITIVE_YEARS_5Y", free, Metrics::positives, "COUNT", whole, "영업현금흐름 − 유형·무형자산 취득 흑자 연수(%s)"));
+		long niSum = all.used().stream().filter(f -> paid.apply(f).value() != null).mapToLong(f -> f.ni().total()).sum();
+		metrics.add(all.metric("CFO_TO_NET_INCOME_5Y", paid, v -> niSum <= 0 ? Calc.meaningless("순이익 합 0 이하")
+				: Calc.of(v.stream().mapToDouble(Double::doubleValue).sum() / niSum), "RATIO", whole, "%s 영업현금흐름 합 ÷ 전체 순이익 합"));
 		if (all.used().size() < MIN_YEARS) {
 			metrics.forEach(m -> withhold(m, "연결·별도가 같은 재무가 " + MIN_YEARS + "개 연도보다 적음", INSUFFICIENT_YEARS));
 		}
 
-		metrics.addFirst(m("ANNUAL_YEARS", (long) five.size(), five.getLast().period() + "~" + latest.period(), "FY", "COUNT", whole,
-				"연간 재무가 있는 사업연도 수(최대 5)", null));
+		metrics.addFirst(m("ANNUAL_YEARS", Calc.of((long) five.size()), five.getLast().period() + "~" + latest.period(), "FY", "COUNT", whole,
+				"연간 재무가 있는 사업연도 수(최대 5)"));
 		metrics.getFirst().put("attribution", null); // 개수라 귀속이 없다
-		List<Fin> last2 = five.subList(0, Math.min(2, five.size()));
-		metrics.add(count("CFO_NEGATIVE_LAST2", last2, f -> f.cfo() != null && f.cfo() < 0, latest.period(), whole,
-				"최근 2개 사업연도 중 영업현금흐름 적자 연수"));
-		if (!last2.stream().allMatch(sameBasis)) {
-			withhold(metrics.getLast(), "최근 두 해의 연결·별도가 다름", BASIS_MIXED);
-		}
+		metrics.add(cfoNegativeLast2(annual));
 		return metrics;
 	}
 
-	private static Map<String, Object> with(Years years, Map<String, Object> metric) {
-		metric.put("excludedYears", years.excluded());
+	/** 최근 두 사업연도의 영업현금흐름이 같은 기준으로 모두 있을 때만 적자 연수를 낸다. 값이 없는 해를 흑자로 세지 않는다 */
+	private static Map<String, Object> cfoNegativeLast2(List<Fin> annual) {
+		Fin latest = annual.getFirst();
+		String before = "FY" + (Integer.parseInt(latest.period().substring(2)) - 1);
+		Fin prior = annual.stream().filter(f -> f.period().equals(before)).findFirst().orElse(null);
+		boolean mixed = prior != null && prior.separate() != latest.separate();
+		List<Map<String, Object>> excluded = new ArrayList<>();
+		if (latest.cfo() == null) {
+			excluded.add(excluded(latest, VALUE_MISSING));
+		}
+		if (mixed) {
+			excluded.add(excluded(prior, BASIS_MIXED));
+		} else if (prior == null || prior.cfo() == null) {
+			excluded.add(obj("period", before, "reasonCode", VALUE_MISSING));
+		}
+		Calc calc = mixed ? new Calc(null, "최근 두 해의 연결·별도가 다름", BASIS_MIXED)
+				: !excluded.isEmpty() ? new Calc(null, "최근 두 해 중 영업현금흐름이 없는 해가 있음", INSUFFICIENT_YEARS)
+				: Calc.of(List.of(latest, prior).stream().filter(f -> f.cfo() < 0).count());
+		Map<String, Object> metric = m("CFO_NEGATIVE_LAST2", calc, latest.period(), "FY_AVG", "COUNT", Scope.of(latest),
+				"최근 2개 사업연도 중 영업현금흐름 적자 연수");
+		metric.put("yearsUsed", 2 - excluded.size());
+		metric.put("excludedYears", excluded);
 		return metric;
+	}
+
+	private static double average(List<Double> v) {
+		return v.stream().mapToDouble(Double::doubleValue).average().orElseThrow();
+	}
+
+	private static Calc spread(List<Double> v) {
+		return v.size() < 2 ? new Calc(null, "두 해 이상 값 필요", INSUFFICIENT_YEARS) : Calc.of(Collections.max(v) - Collections.min(v));
+	}
+
+	private static Calc positives(List<Double> v) {
+		return Calc.of(v.stream().filter(x -> x > 0).count());
 	}
 
 	/** screeningMetrics 중 실적 개선: 분기 단독, 전년 동기 대비 */
@@ -381,23 +448,21 @@ final class Metrics {
 		List<Map<String, Object>> screening = new ArrayList<>();
 		Quarter last = quarters.isEmpty() ? null : quarters.getFirst();
 		String qp = last == null ? latestPeriod : last.period();
-		Double nowMargin = last == null ? null : margin(last.now().op(), last.now().revenue());
-		Double priorMargin = last == null ? null : margin(last.prior().op(), last.prior().revenue());
-		screening.add(m("OPERATING_MARGIN_CHANGE_YOY", nowMargin == null || priorMargin == null ? null : nowMargin - priorMargin, qp, "QUARTER",
-				"RATIO", basis, "분기 영업이익률 − 전년 동기 영업이익률", "분기 단독 값 없음"));
-		Double growth = last == null || last.prior().revenue() == null || last.prior().revenue() <= 0 ? null
-				: div(last.now().revenue(), last.prior().revenue());
-		screening.add(m("REVENUE_GROWTH_YOY", growth == null ? null : growth - 1, qp, "QUARTER", "RATIO", basis,
-				"분기 매출 ÷ 전년 동기 매출 − 1", "분기 단독 값 없음"));
+		Calc none = Calc.missing("분기 단독 값 없음");
+		screening.add(m("OPERATING_MARGIN_CHANGE_YOY", last == null ? none : difference(margin(last.now().op(), last.now().revenue()),
+				margin(last.prior().op(), last.prior().revenue())), qp, "QUARTER", "RATIO", basis, "분기 영업이익률 − 전년 동기 영업이익률"));
+		screening.add(m("REVENUE_GROWTH_YOY", last == null ? none : difference(Calc.ratio(last.now().revenue(), last.prior().revenue(),
+				none.reason(), "전년 동기 매출 0 이하"), Calc.of(1)), qp, "QUARTER", "RATIO", basis, "분기 매출 ÷ 전년 동기 매출 − 1"));
 		List<Quarter> four = quarters.subList(0, Math.min(4, quarters.size()));
 		boolean full = four.size() == 4 && four.stream().allMatch(q -> q.now().op() != null && q.prior().op() != null);
+		Calc notFull = Calc.missing("최근 4분기 단독 값이 모두 있어야 함");
 		String qRange = four.isEmpty() ? null : four.getLast().period() + "~" + four.getFirst().period();
-		screening.add(m("IMPROVED_QUARTERS_4Q", full ? four.stream().filter(q -> q.now().op() > q.prior().op()).count() : null, qRange,
-				"QUARTER", "COUNT", basis, "최근 4분기 중 영업이익이 전년 동기보다 늘어난 분기 수", "최근 4분기 단독 값이 모두 있어야 함"));
-		screening.add(m("DECLINED_QUARTERS_4Q", full ? four.stream().filter(q -> q.now().op() < q.prior().op()).count() : null, qRange,
-				"QUARTER", "COUNT", basis, "최근 4분기 중 영업이익이 전년 동기보다 줄어든 분기 수", "최근 4분기 단독 값이 모두 있어야 함"));
-		screening.add(m("PROFITABLE_QUARTERS_4Q", full ? four.stream().filter(q -> q.now().op() > 0).count() : null, qRange,
-				"QUARTER", "COUNT", basis, "최근 4분기 중 영업이익 흑자 분기 수", "최근 4분기 단독 값이 모두 있어야 함"));
+		screening.add(m("IMPROVED_QUARTERS_4Q", full ? Calc.of(four.stream().filter(q -> q.now().op() > q.prior().op()).count()) : notFull, qRange,
+				"QUARTER", "COUNT", basis, "최근 4분기 중 영업이익이 전년 동기보다 늘어난 분기 수"));
+		screening.add(m("DECLINED_QUARTERS_4Q", full ? Calc.of(four.stream().filter(q -> q.now().op() < q.prior().op()).count()) : notFull, qRange,
+				"QUARTER", "COUNT", basis, "최근 4분기 중 영업이익이 전년 동기보다 줄어든 분기 수"));
+		screening.add(m("PROFITABLE_QUARTERS_4Q", full ? Calc.of(four.stream().filter(q -> q.now().op() > 0).count()) : notFull, qRange,
+				"QUARTER", "COUNT", basis, "최근 4분기 중 영업이익 흑자 분기 수"));
 		String reason = "4분기 단독을 만드는 두 보고서의 연결·별도가 다름";
 		if (last != null && last.mixed()) {
 			screening.subList(0, 2).forEach(m -> withhold(m, reason, BASIS_MIXED));
@@ -406,20 +471,5 @@ final class Metrics {
 			screening.subList(2, 5).forEach(m -> withhold(m, reason, BASIS_MIXED));
 		}
 		return screening;
-	}
-
-	private static Map<String, Object> count(String name, List<Fin> fs, Predicate<Fin> p, String period, Scope scope, String formula) {
-		return m(name, fs.isEmpty() ? null : fs.stream().filter(p).count(), period, "FY_AVG", "COUNT", scope, formula, "연간 재무 없음");
-	}
-
-	private static Double avg(List<Fin> fs, Function<Fin, Double> f) {
-		List<Double> v = fs.stream().map(f).filter(x -> x != null).toList();
-		return v.isEmpty() ? null : v.stream().mapToDouble(Double::doubleValue).average().orElseThrow();
-	}
-
-	private static Double spread(List<Fin> fs, Function<Fin, Double> f) {
-		List<Double> v = fs.stream().map(f).filter(x -> x != null).toList();
-		return v.size() < 2 ? null : v.stream().mapToDouble(Double::doubleValue).max().orElseThrow()
-				- v.stream().mapToDouble(Double::doubleValue).min().orElseThrow();
 	}
 }
