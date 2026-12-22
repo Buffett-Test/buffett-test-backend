@@ -28,7 +28,7 @@ final class WeeklyScreening {
 	 * Stored with every weekly plan. Raise it whenever a change here, in CompanyType or in Company could select
 	 * differently, and add what changed to README "선별 규칙 버전".
 	 */
-	static final String RULE_VERSION = "2";
+	static final String RULE_VERSION = "3";
 	/** {@link #rank}: equal scores by companyId ascending. */
 	static final String TIE_BREAK = "COMPANY_ID_ASC";
 	static final int TARGET = 30;
@@ -580,11 +580,14 @@ final class WeeklyScreening {
 		return out;
 	}
 
-	/** Mean percentile over the listed metrics that are present. Absent only when none is present. */
-	private static Map<String, Double> averagePercentiles(List<Company> group, Map<String, Boolean> metrics) {
+	/**
+	 * Mean percentile over the listed metrics that are present. Absent only when none is present. Added in metric name
+	 * order: the order of a sum decides its last digit, and the caller's Map.of has another order in every JVM.
+	 */
+	static Map<String, Double> averagePercentiles(List<Company> group, Map<String, Boolean> metrics) {
 		Map<String, Double> sum = new HashMap<>();
 		Map<String, Integer> count = new HashMap<>();
-		metrics.forEach((metric, higher) -> percentiles(group, metric, higher).forEach((id, pct) -> {
+		new TreeMap<>(metrics).forEach((metric, higher) -> percentiles(group, metric, higher).forEach((id, pct) -> {
 			sum.merge(id, pct, Double::sum);
 			count.merge(id, 1, Integer::sum);
 		}));
