@@ -188,7 +188,10 @@ class PublicationHandOverLiveTest {
 		assertEquals(202, post(records.find(BATCH.batchId()).orElseThrow().request()).statusCode(),
 				"the same request again answers with the existing record");
 		Thread.sleep(5000);
-		assertEquals(1, sent.size(), "one post per selection: " + sent);
+		assertEquals(1, sent.stream().filter(body -> CHANNEL.equals(body.get("chat_id"))).count(), "one post per selection: " + sent);
+		List<Map<String, Object>> alerts = sent.stream().filter(body -> ADMIN.equals(body.get("chat_id"))).toList();
+		assertEquals(1, alerts.size(), "the admin is told once: " + sent);
+		assertFalse(((String) alerts.getFirst().get("text")).contains("http"), "no report link in the admin chat: " + alerts);
 		assertEquals("POSTED", status(selectionId).get("status"));
 	}
 
