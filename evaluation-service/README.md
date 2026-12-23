@@ -357,7 +357,7 @@ $env:TELEGRAM_BOT_TOKEN = 'fake-token'; $env:TELEGRAM_CHANNEL_ID = '@b04-fake-ch
 Start-Process java -ArgumentList '-jar','notification-service\build\libs\notification-service-0.0.1-SNAPSHOT.jar'
 
 $env:B04_NOTIFICATION_URL = 'http://127.0.0.1:18083'; $env:B04_FAKE_TELEGRAM_PORT = '18999'
-.\gradlew.bat :evaluation-service:test --tests 'com.buffetttest.evaluation.PublicationHandOverLiveTest' --rerun-tasks
+.\gradlew.bat :evaluation-service:test --tests 'com.buffetttest.evaluation.publication.PublicationHandOverLiveTest' --rerun-tasks
 ```
 
 - 결과(2026-12-13, 기준 ed5f78d + 작업 트리): 종료 코드 0, `tests="4" skipped="0" failures="0"`.
